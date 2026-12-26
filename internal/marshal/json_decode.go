@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// jsonReuseLimit is the largest row whose decoder, with the buffers and MAP key trackers it grew, is kept.
+const jsonReuseLimit = 64 << 10
+
 // jsonRowDecoder reuses input readers, strict decoding state and MAP key trackers between its decodes.
 type jsonRowDecoder struct {
 	enforceUTF8 bool
@@ -31,6 +34,11 @@ func (d *jsonRowDecoder) decode(row any) (any, error) {
 	default:
 		return nil, fmt.Errorf("JSON row must be string or []byte, got %T", row)
 	}
+	// The readers let go of the row, so a kept decoder does not hold the caller's memory.
+	defer func() {
+		d.text.Reset("")
+		d.data.Reset(nil)
+	}()
 	if d.enforceUTF8 {
 		if d.strict == nil {
 			d.strict = new(strictJSONDecoder)

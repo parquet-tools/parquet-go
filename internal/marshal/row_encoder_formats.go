@@ -112,7 +112,8 @@ func (re *RowEncoder) AppendJSON(src any, opts ...types.ValueOption) error {
 	defer re.jsonNodeBuf.reset()
 	re.jsonStack = re.jsonStack[:0]
 
-	decoder := jsonRowDecoder{enforceUTF8: types.NewValueConfig(opts...).EnforceUTF8}
+	decoder := re.jsonDecoderFor(src)
+	decoder.enforceUTF8 = types.NewValueConfig(opts...).EnforceUTF8
 	ui, err := decoder.decode(src)
 	if err != nil {
 		re.rollback(prevBytes)
@@ -155,4 +156,20 @@ func (re *RowEncoder) AppendJSON(src any, opts ...types.ValueOption) error {
 	}
 	re.numRows++
 	return nil
+}
+
+// jsonDecoderFor returns the kept decoder, or a new one for a row too large to keep what it grows.
+func (re *RowEncoder) jsonDecoderFor(src any) *jsonRowDecoder {
+	var size int
+	switch v := src.(type) {
+	case string:
+		size = len(v)
+	case []byte:
+		size = len(v)
+	}
+	// A larger row costs far more to decode than a new decoder, and its buffers and MAP key names would outlive it.
+	if size > jsonReuseLimit {
+		return new(jsonRowDecoder)
+	}
+	return &re.jsonDecoder
 }

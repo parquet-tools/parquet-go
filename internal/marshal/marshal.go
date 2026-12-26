@@ -2,6 +2,7 @@ package marshal
 
 import (
 	"reflect"
+	"slices"
 
 	"github.com/parquet-tools/parquet/internal/schema"
 )
@@ -18,6 +19,7 @@ type jsonNode struct {
 type nodePool struct {
 	nodes []*jsonNode
 	used  int
+	peak  int // the most nodes one row has taken since the last trim
 }
 
 func newNodePool(n int) *nodePool {
@@ -41,7 +43,20 @@ func (p *nodePool) reset() {
 	for _, n := range p.nodes[:p.used] {
 		*n = jsonNode{}
 	}
+	p.peak = max(p.peak, p.used)
 	p.used = 0
+}
+
+// trim drops the nodes past the peak when it is far below them, and reports whether it did.
+func (p *nodePool) trim() bool {
+	// Like resetKeyMap, keep nodes rows still use, so a run of large rows does not rebuild them.
+	keep := p.peak
+	p.peak = 0
+	if len(p.nodes) <= 4*keep {
+		return false
+	}
+	p.nodes = slices.Clone(p.nodes[:keep])
+	return true
 }
 
 // isGroup reports whether element idx holds children; the root is a group even when it has none.

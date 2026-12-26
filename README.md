@@ -611,6 +611,8 @@ UTF-8 validation is opt-in. Pass `parquet.WithEnforceUTF8(true)` to a row or col
 
 With enforcement enabled, `JSONWriter` deliberately validates the complete input document before schema projection, including object names and fields the schema does not select; it rejects invalid UTF-8 and unpaired Unicode escapes. Both JSON decoding paths reject a leading UTF-8 BOM. JSON numbers retain their exact text. Go 1.27 uses standard-library jsonv2; Go 1.25 and 1.26 use a pinned, verified upstream commit compatible with Go 1.25 without requiring `GOEXPERIMENT`. Validation cannot recover bytes already replaced by an upstream JSON encoder. With enforcement off, existing conversion behavior is unchanged: malformed text bytes can survive conversion but are replaced by U+FFFD when `json.Marshal` encodes the string. Raw mode also keeps text columns as text and does not prevent that loss; neither mode silently switches malformed text to base64.
 
+With enforcement enabled, `JSONWriter` reuses the decoder's buffers and string cache from row to row, and releases them each time a batch of rows is encoded into pages. A row over 64 KiB gets a decoder of its own, so its buffers do not outlive it.
+
 ### Value Modes
 
 `JSONWriter` and `CSVWriter` take values as text, so every logical column has two readings: the canonical text of the logical type, and the physical value the column actually stores. `parquet.WithValueMode` chooses which one the writer reads:

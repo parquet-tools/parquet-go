@@ -22,6 +22,40 @@ func TestNodePool(t *testing.T) {
 	require.Equal(t, jsonNode{}, *first)
 }
 
+func TestNodePoolTrim(t *testing.T) {
+	take := func(pool *nodePool, n int) {
+		for range n {
+			pool.get()
+		}
+		pool.reset()
+	}
+	for name, tc := range map[string]struct {
+		rows []int // nodes each row of the second batch takes
+		want int
+	}{
+		"a row a quarter as large keeps every node": {[]int{10, 3}, 40},
+		"smaller rows trim to their peak":           {[]int{9, 3}, 9},
+		"a batch without rows drops every node":     {nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := newNodePool(0)
+			take(pool, 40)
+			require.False(t, pool.trim(), "a batch keeps the nodes its own rows took")
+			for _, n := range tc.rows {
+				take(pool, n)
+			}
+			trimmed := pool.trim()
+			require.Equal(t, tc.want < 40, trimmed)
+			require.Len(t, pool.nodes, tc.want)
+			if trimmed {
+				require.Less(t, cap(pool.nodes), 40, "the dropped nodes' array goes too")
+			}
+			take(pool, 50)
+			require.Len(t, pool.nodes, 50)
+		})
+	}
+}
+
 func TestIsGroup(t *testing.T) {
 	sh, err := schema.NewSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[
 		{"Tag":"name=g, repetitiontype=OPTIONAL","Fields":[{"Tag":"name=x, type=INT32"}]}]}`)

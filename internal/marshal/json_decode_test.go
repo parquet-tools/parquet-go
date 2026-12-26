@@ -90,6 +90,27 @@ func TestJSONRowDecoderReuse(t *testing.T) {
 	}
 }
 
+func TestJSONRowDecoderReleasesInput(t *testing.T) {
+	for _, enforceUTF8 := range []bool{false, true} {
+		d := jsonRowDecoder{enforceUTF8: enforceUTF8}
+		for _, tc := range []struct {
+			row  any
+			want string
+		}{{`{"s":"text"}`, "text"}, {[]byte(`{"s":"bytes"}`), "bytes"}, {`{"s":`, ""}} {
+			got, err := d.decode(tc.row)
+			if tc.want == "" {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, map[string]any{"s": tc.want}, got)
+			}
+			// The readers let go of the row whether or not it decodes.
+			require.Zero(t, d.text.Size())
+			require.Zero(t, d.data.Size())
+		}
+	}
+}
+
 func TestStrictJSONDecoderReuseAllocations(t *testing.T) {
 	const rows = 128
 	decoder := jsonRowDecoder{enforceUTF8: true}
