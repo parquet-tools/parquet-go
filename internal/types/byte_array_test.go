@@ -148,4 +148,11 @@ func TestStrIntToBinary(t *testing.T) {
 		require.Equal(t, []byte{0x02, 0x03}, StrIntToBinary("66051", "BigEndian", 2, false))
 		require.Equal(t, []byte{0x03, 0x02}, StrIntToBinary("66051", "LittleEndian", 2, false))
 	})
+
+	t.Run("zero_min_width", func(t *testing.T) {
+		require.Equal(t, []byte{0x00}, StrIntToBinary("0", "BigEndian", 0, false))
+		require.Equal(t, []byte{0x00}, StrIntToBinary("0", "LittleEndian", 0, false))
+		require.Equal(t, []byte{0x00}, StrIntToBinary("0", "BigEndian", 0, true))
+		require.Equal(t, []byte{0x00}, StrIntToBinary("0", "LittleEndian", 0, true))
+	})
 }
