@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"sync"
+	"sync/atomic"
 
+	"golang.org/x/sync/errgroup"
+
+	"github.com/parquet-tools/parquet/internal/perr"
 	"github.com/parquet-tools/parquet/internal/schema"
 	"github.com/parquet-tools/parquet/internal/types"
 
@@ -69,8 +72,13 @@ func (pr *ParquetReader) read(dstInterface any) error {
 		return nil
 	}
 	tables := make([]*layout.Table, len(leaves))
-	if err := pr.fetchColumnData(num, tables); err != nil {
+	num, err := pr.fetchColumnData(num, tables)
+	if err != nil {
 		return fmt.Errorf("fetch column data: %w", err)
+	}
+	if num == 0 {
+		dst.SetLen(0)
+		return nil
 	}
 	// Every column fetched the batch, so consuming it on an unmarshal error keeps them aligned, as in v3.13.2.
 	if pr.enforceUTF8 {
@@ -108,15 +116,21 @@ func (pr *ParquetReader) noColumnRowsLeft() int64 {
 	return max(pr.GetNumRows()-pr.noColumnRowsRead, 0)
 }
 
-// fetchColumnData reads num rows of each open column into tables, by leaf ordinal, returning them all on failure.
-func (pr *ParquetReader) fetchColumnData(num int, tables []*layout.Table) error {
+// fetchColumnData reads num rows of each open column into tables, by leaf ordinal, and returns how many each had; it returns them all on failure.
+func (pr *ParquetReader) fetchColumnData(num int, tables []*layout.Table) (int, error) {
 	// Each column fills only its own slot, so the goroutines need no lock.
+	var rows atomic.Int64
+	rows.Store(-1)
 	_, err := pr.visitColumns(func(leaf int) error {
-		table, _, err := pr.ColumnBuffers[leaf].ReadRows(int64(num))
+		table, n, err := pr.ColumnBuffers[leaf].ReadRows(int64(num))
 		if err != nil {
 			return fmt.Errorf("column %s: %w", pr.leafName(leaf), err)
 		}
 		tables[leaf] = table
+		// Unequal counts would pair values of different rows or leave fields zero, depending on WithNP.
+		if !rows.CompareAndSwap(-1, n) && rows.Load() != n {
+			return perr.Errorf(perr.ErrInvalidFile, "column %s has %d rows where another column has %d", pr.leafName(leaf), n, rows.Load())
+		}
 		return nil
 	})
 	if err != nil && !pr.resetRequired {
@@ -126,45 +140,46 @@ func (pr *ParquetReader) fetchColumnData(num int, tables []*layout.Table) error 
 			}
 		}
 	}
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return int(max(rows.Load(), 0)), nil
 }
 
 func (pr *ParquetReader) unmarshalToResult(num int, tables []*layout.Table, dstInterface any) error {
 	ot := reflect.TypeOf(dstInterface).Elem().Elem()
-	dstList := make([]any, pr.np)
-	delta := (int64(num) + pr.np - 1) / pr.np
-
-	var firstErr error
-	var errMu sync.Mutex
-	var wg sync.WaitGroup
-	for c := range pr.np {
-		bgn := c * delta
-		end := min(bgn+delta, int64(num))
-		if bgn >= int64(num) {
-			bgn, end = int64(num), int64(num)
-		}
-		wg.Add(1)
-		go func(b, e, index int) {
-			defer wg.Done()
-			dstList[index] = reflect.New(reflect.SliceOf(ot)).Interface()
-			if err2 := marshal.Unmarshal(tables, b, e, dstList[index], pr.SchemaHandler); err2 != nil {
-				errMu.Lock()
-				if firstErr == nil {
-					firstErr = err2
-				}
-				errMu.Unlock()
-			}
-		}(int(bgn), int(end), int(c))
-	}
-	wg.Wait()
-	if firstErr != nil {
-		return firstErr
+	delta, n := splitRows(num, pr.np)
+	parts := make([]reflect.Value, n)
+	err := runParts(len(parts), func(c int) error {
+		parts[c] = reflect.New(reflect.SliceOf(ot))
+		return marshal.Unmarshal(tables, c*delta, min((c+1)*delta, num), parts[c].Interface(), pr.SchemaHandler)
+	})
+	if err != nil {
+		return err
 	}
 
 	dstValue := reflect.ValueOf(dstInterface).Elem()
 	dstValue.SetLen(0)
-	for _, dst := range dstList {
-		dstValue.Set(reflect.AppendSlice(dstValue, reflect.ValueOf(dst).Elem()))
+	for _, part := range parts {
+		dstValue.Set(reflect.AppendSlice(dstValue, part.Elem()))
 	}
 	return nil
+}
+
+// splitRows divides num rows into parts of delta rows, the last holding the rest, so none of its at most np parts is empty.
+func splitRows(num int, np int64) (delta, parts int) {
+	delta = int((int64(num)-1)/np + 1)
+	return delta, (num-1)/delta + 1
+}
+
+// runParts calls part for each index below n and returns the first error, on the calling goroutine when n is 1.
+func runParts(n int, part func(int) error) error {
+	if n == 1 {
+		return part(0)
+	}
+	var g errgroup.Group
+	for c := range n {
+		g.Go(func() error { return part(c) })
+	}
+	return g.Wait()
 }

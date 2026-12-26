@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,6 +25,8 @@ import (
 	"github.com/parquet-tools/parquet/format"
 	"github.com/parquet-tools/parquet/internal/columnpath"
 	"github.com/parquet-tools/parquet/internal/common"
+	"github.com/parquet-tools/parquet/internal/layout"
+	"github.com/parquet-tools/parquet/internal/perr"
 	"github.com/parquet-tools/parquet/internal/schema"
 	"github.com/parquet-tools/parquet/internal/types"
 	"github.com/parquet-tools/parquet/internal/writer"
@@ -2075,7 +2079,7 @@ type cancellationRow struct {
 	C int32 `parquet:"name=c, type=INT32"`
 }
 
-func newCancellationReader(t *testing.T) *ParquetReader {
+func newCancellationReader(t *testing.T, opts ...ReaderOption) *ParquetReader {
 	t.Helper()
 	ctx := t.Context()
 	var f bytes.Buffer
@@ -2089,7 +2093,8 @@ func newCancellationReader(t *testing.T) *ParquetReader {
 	}
 	require.NoError(t, pw.WriteStop(ctx))
 	data := f.Bytes()
-	pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), new(cancellationRow), WithNP(1), WithTailPrefetchSize(-1), WithReadCoalesceGap(-1))
+	opts = append([]ReaderOption{WithNP(1), WithTailPrefetchSize(-1), WithReadCoalesceGap(-1)}, opts...)
+	pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), new(cancellationRow), opts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pr.ReadStop(context.Background())) })
 	return pr
@@ -2299,5 +2304,173 @@ func TestReadProjectedUTF8(t *testing.T) {
 		require.NoError(t, r.Read(ctx, &dst))
 		require.Equal(t, []byte("ok"), dst[0].Text)
 		require.NoError(t, r.ReadStop(ctx))
+	}
+}
+
+func TestReadSplitsBatchesAcrossNP(t *testing.T) {
+	type row struct {
+		V int64 `parquet:"name=v, type=INT64"`
+		W int64 `parquet:"name=w, type=INT64"`
+	}
+	ctx := t.Context()
+	var f bytes.Buffer
+	pw, err := writer.NewParquetWriter(ctx, &f, new(row))
+	require.NoError(t, err)
+	want := make([]row, 10)
+	for i := range want {
+		want[i] = row{int64(i), int64(-i)}
+		require.NoError(t, pw.Write(ctx, want[i]))
+	}
+	require.NoError(t, pw.WriteStop(ctx))
+	// Batch 3 ends with a short batch, and batch 11 asks for more rows than the file has.
+	for _, np := range []int64{1, 3, 4, 16, math.MaxInt64} {
+		for _, batch := range []int{1, 3, 4, 10, 11} {
+			t.Run(fmt.Sprintf("np=%d/batch=%d", np, batch), func(t *testing.T) {
+				pr, err := NewParquetReader(ctx, bytes.NewReader(f.Bytes()), int64(f.Len()), new(row), WithNP(np))
+				require.NoError(t, err)
+				defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
+				var got []row
+				for {
+					dst := make([]row, batch)
+					require.NoError(t, pr.Read(ctx, &dst))
+					if len(dst) == 0 {
+						break
+					}
+					got = append(got, dst...)
+				}
+				require.Equal(t, want, got)
+			})
+		}
+	}
+}
+
+func TestReadRejectsUnequalColumnRows(t *testing.T) {
+	for _, np := range []int64{1, 4} {
+		t.Run(fmt.Sprintf("np=%d", np), func(t *testing.T) {
+			ctx := t.Context()
+			pr := newCancellationReader(t, WithNP(np))
+			// A column ahead of the others, as a malformed chunk would leave it, runs out first.
+			_, err := pr.ColumnBuffers[0].SkipRows(5)
+			require.NoError(t, err)
+			rows := make([]cancellationRow, 10)
+			err = pr.Read(ctx, &rows)
+			require.ErrorIs(t, err, ErrResetRequired)
+			require.ErrorIs(t, err, perr.ErrInvalidFile)
+			require.ErrorContains(t, err, "rows where another column has")
+			require.Equal(t, make([]cancellationRow, 10), rows, "dst is left unchanged")
+			requireResetForCursorOperations(t, pr)
+			require.NoError(t, pr.Reset(ctx))
+			require.NoError(t, pr.Read(ctx, &rows))
+			require.Len(t, rows, 8)
+			require.Equal(t, cancellationRow{7, 7, 7}, rows[7])
+		})
+	}
+}
+
+func TestFetchColumnDataCountsRows(t *testing.T) {
+	ctx := t.Context()
+	pr := newCancellationReader(t)
+	tables := func() []*layout.Table { return make([]*layout.Table, len(schema.Leaves(pr.SchemaHandler))) }
+	// The file holds 8 rows in two row groups, so the third batch comes up short and the fourth empty.
+	for _, tc := range []struct{ ask, want int }{{3, 3}, {2, 2}, {10, 3}, {5, 0}} {
+		got, err := pr.fetchColumnData(tc.ask, tables())
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got, "asked for %d", tc.ask)
+	}
+	require.NoError(t, pr.Reset(ctx))
+	rows := make([]cancellationRow, 3)
+	require.NoError(t, pr.Read(ctx, &rows))
+	require.Equal(t, []cancellationRow{{0, 0, 0}, {1, 1, 1}, {2, 2, 2}}, rows)
+}
+
+func TestSplitRows(t *testing.T) {
+	for _, tc := range []struct {
+		num          int
+		np           int64
+		delta, parts int
+	}{
+		{1, 1, 1, 1},
+		{1, 4, 1, 1},
+		{3, 4, 1, 3},
+		{5, 4, 2, 3},
+		{8, 4, 2, 4},
+		{10, 3, 4, 3},
+		{4096, 1, 4096, 1},
+		{4096, 4, 1024, 4},
+		{3, math.MaxInt64, 1, 3},
+	} {
+		delta, parts := splitRows(tc.num, tc.np)
+		require.Equal(t, []int{tc.delta, tc.parts}, []int{delta, parts}, "%d rows, np %d", tc.num, tc.np)
+	}
+}
+
+func TestRunParts(t *testing.T) {
+	for _, n := range []int{1, 3} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			caller := goroutineID()
+			onCaller := make([]bool, n)
+			require.NoError(t, runParts(n, func(c int) error {
+				onCaller[c] = goroutineID() == caller
+				return nil
+			}))
+			require.Equal(t, slices.Repeat([]bool{n == 1}, n), onCaller, "only a single part runs on the caller")
+
+			failed := errors.New("last part failed")
+			ran := make([]bool, n)
+			require.ErrorIs(t, runParts(n, func(c int) error {
+				ran[c] = true
+				if c == n-1 {
+					return failed
+				}
+				return nil
+			}), failed)
+			require.Equal(t, slices.Repeat([]bool{true}, n), ran)
+		})
+	}
+}
+
+// goroutineID reads the running goroutine's number from its stack header.
+func goroutineID() string {
+	buf := make([]byte, 64)
+	return strings.Fields(string(buf[:runtime.Stack(buf, false)]))[1]
+}
+
+// BenchmarkReadWideRows reads every row of a file of 200 INT64 columns per op, in batches of one row or all of them.
+func BenchmarkReadWideRows(b *testing.B) {
+	const columns, rows = 200, 256
+	fields := make([]reflect.StructField, columns)
+	for i := range fields {
+		fields[i] = reflect.StructField{Name: fmt.Sprintf("V%d", i), Type: reflect.TypeFor[int64](), Tag: reflect.StructTag(fmt.Sprintf(`parquet:"name=v%d, type=INT64"`, i))}
+	}
+	rowType := reflect.StructOf(fields)
+	ctx := context.Background()
+	var f bytes.Buffer
+	pw, err := writer.NewParquetWriter(ctx, &f, reflect.New(rowType).Interface(), writer.WithNP(1))
+	require.NoError(b, err)
+	for r := range rows {
+		row := reflect.New(rowType).Elem()
+		for c := range columns {
+			row.Field(c).SetInt(int64(r * c))
+		}
+		require.NoError(b, pw.Write(ctx, row.Interface()))
+	}
+	require.NoError(b, pw.WriteStop(ctx))
+	data := f.Bytes()
+	for _, np := range []int64{1, 4} {
+		for _, batch := range []int{1, rows} {
+			b.Run(fmt.Sprintf("np=%d/batch=%d", np, batch), func(b *testing.B) {
+				for b.Loop() {
+					pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), reflect.New(rowType).Interface(), WithNP(np))
+					require.NoError(b, err)
+					dst := reflect.New(reflect.SliceOf(rowType))
+					for range rows / batch {
+						dst.Elem().Set(reflect.MakeSlice(reflect.SliceOf(rowType), batch, batch))
+						require.NoError(b, pr.Read(ctx, dst.Interface()))
+						require.Equal(b, batch, dst.Elem().Len())
+					}
+					require.NoError(b, pr.ReadStop(ctx))
+				}
+			})
+		}
 	}
 }

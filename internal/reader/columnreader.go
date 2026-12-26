@@ -83,8 +83,11 @@ func (pr *ParquetReader) SkipRows(ctx context.Context, num int64) error {
 func (pr *ParquetReader) visitColumns(visit func(leaf int) error) (bool, error) {
 	pr.readingAllColumns = true
 	defer func() { pr.readingAllColumns = false }()
+	if pr.np <= 1 || len(pr.ColumnBuffers) <= 1 {
+		return pr.visitColumnsInline(visit)
+	}
 	g, ctx := errgroup.WithContext(pr.context())
-	slots := make(chan struct{}, max(1, pr.np))
+	slots := make(chan struct{}, min(pr.np, int64(len(pr.ColumnBuffers))))
 	started := false
 	var dispatchErr error
 	for leaf := range pr.ColumnBuffers {
@@ -105,6 +108,30 @@ func (pr *ParquetReader) visitColumns(visit func(leaf int) error) (bool, error) 
 		return started, pr.requireReset(err)
 	}
 	return started, dispatchErr
+}
+
+// visitColumnsInline is visitColumns on the calling goroutine, which spares a goroutine per column when one runs at a time.
+func (pr *ParquetReader) visitColumnsInline(visit func(leaf int) error) (bool, error) {
+	ctx := pr.context()
+	started, visiting := false, false
+	// A panic the caller recovers from must not leave the columns read so far ahead of the rest.
+	defer func() {
+		if visiting {
+			pr.resetRequired = true
+		}
+	}()
+	for leaf := range pr.ColumnBuffers {
+		if err := ctx.Err(); err != nil {
+			return started, err
+		}
+		started, visiting = true, true
+		err := visit(leaf)
+		visiting = false
+		if err != nil {
+			return started, pr.requireReset(err)
+		}
+	}
+	return started, nil
 }
 
 // SkipColumnRows skips num rows in the leaf column at index in the reader schema, using ctx. See [ErrResetRequired] for cursor recovery.
