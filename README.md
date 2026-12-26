@@ -883,6 +883,7 @@ Encoding notes:
 - Dictionary indices use the minimum bit width required by the completed row-group dictionary. Encoded dictionary value bytes are capped at 1 MiB by default, after which the writer uses `PLAIN` encoding for subsequent pages; tune the cap with `parquet.WithMaxDictionarySize`.
 - `parquet.WithDataPageVersion(2)` applies to both dictionary-encoded and plain data pages.
 - The writer still limits `DELTA_BINARY_PACKED` and `DELTA_LENGTH_BYTE_ARRAY` to data page v2, though the spec allows them on v1. `DELTA_BYTE_ARRAY` works with either version.
+- A writer checks encodings against the data page version at creation, before writing any bytes, and again when `SetSchemaFromJSON` sets or replaces the schema.
 - The writer rejects `PLAIN_DICTIONARY` and `RLE_DICTIONARY` on `BOOLEAN` columns, since Apache Arrow and other readers cannot decode a BOOLEAN dictionary. Readers still accept the encoding in struct tags and JSON schemas, so files that already use one remain readable.
 - The writer rejects `BIT_PACKED`, which the spec allows only for V1 repetition and definition levels and DuckDB rejects on BOOLEAN pages; remove `encoding=BIT_PACKED` from the tag to write `PLAIN`, or change it to `encoding=RLE`. Readers still accept it in struct tags and JSON schemas and decode the BOOLEAN pages that older parquet-go releases wrote with it, and V1 data pages honor `BIT_PACKED` and `RLE` repetition and definition level headers while rejecting other level encodings when the corresponding level stream is present.
 - Readers cap the decoded `DELTA_BYTE_ARRAY` and `DELTA_LENGTH_BYTE_ARRAY` values they return per batch of 1,024 values at 256 MB by default, and fail the read with a `batch budget` error beyond it; change the cap with `parquet.WithMaxDecodedBatchBytes`. Only `DELTA_BYTE_ARRAY` can exceed its page, since prefix reuse lets a small page expand to many times its size; `DELTA_LENGTH_BYTE_ARRAY` stores every value's bytes, so the decoded page size limit already bounds it. Skipped values do not count toward the cap, and neither does a value that repeats the previous one or a prefix at least half its length, since it shares that value's bytes instead of copying them; shorter prefixes are copied so they never keep a much larger value alive. It bounds decoded output, not peak memory: the page buffer and the decoder's working copy of the previous value are held alongside the returned values.
@@ -928,6 +929,7 @@ With `WithEnforceUTF8(true)`, both `DecodeStatisticsMinMax` and `ReadColumnIndex
 Compression notes:
 
 - Writers default to `SNAPPY`.
+- A writer rejects a codec it cannot write, such as `LZO`, at creation before writing any bytes, and again when `SetSchemaFromJSON` sets or replaces the schema.
 - Set a file-level codec with `parquet.WithCompressionCodec`.
 - Set a per-column codec with a struct tag such as `parquet:"name=col, compression=GZIP"`.
 - Set codec-level compression levels with `parquet.WithCompressionLevel(codec, level)`. To override that level for one column, use a tag such as `compression=GZIP:9` in a Go struct, JSON schema, or CSV metadata.

@@ -148,17 +148,6 @@ func (pw *ParquetWriter) finishWriteStop(ctx context.Context, err error) error {
 	return errors.Join(ctx.Err(), err)
 }
 
-func (pw *ParquetWriter) ensureEncodingsValidated() error {
-	if pw.encodingsValidated {
-		return nil
-	}
-	if err := pw.SchemaHandler.ValidateEncodingsForDataPageVersion(pw.dataPageVersion); err != nil {
-		return fmt.Errorf("encoding validation: %w", err)
-	}
-	pw.encodingsValidated = true
-	return nil
-}
-
 func (pw *ParquetWriter) maybeAutoFlush() error {
 	// Without columns the threshold would be zero and every row would flush.
 	criSize := pw.np * pw.pageSize * max(pw.SchemaHandler.GetColumnNum(), 1)
@@ -186,9 +175,6 @@ func (pw *ParquetWriter) WriteValue(ctx context.Context, val reflect.Value) erro
 		return err
 	}
 	if err := pw.checkWritable(); err != nil {
-		return err
-	}
-	if err := pw.ensureEncodingsValidated(); err != nil {
 		return err
 	}
 	if err := pw.rowEncoder.AppendValue(val); err != nil {

@@ -78,11 +78,10 @@ type ParquetWriter struct {
 	// bloomFilterData holds serialized (header+bitset) per column chunk, parallel to ColumnIndexes/OffsetIndexes.
 	bloomFilterData [][]byte
 
-	stopped            bool
-	stopErr            error
-	fileErr            error
-	encodingsValidated bool // tracks if encoding/version validation has been done
-	ctx                context.Context
+	stopped bool
+	stopErr error
+	fileErr error
+	ctx     context.Context
 }
 
 func (pw *ParquetWriter) context() context.Context {
@@ -134,7 +133,7 @@ func (pw *ParquetWriter) SetSchemaHandlerFromJSON(jsonSchema string) error {
 	if err != nil {
 		return perr.Errorf(perr.ErrSchemaMismatch, "parse JSON schema: %w", err)
 	}
-	handler, encoder, compressors, filters, validated := pw.SchemaHandler, pw.rowEncoder, pw.columnCompressors, pw.bloomFilters, pw.encodingsValidated
+	handler, encoder, compressors, filters := pw.SchemaHandler, pw.rowEncoder, pw.columnCompressors, pw.bloomFilters
 	footerSchema := pw.Footer.Schema
 	var columnKeys map[int]EncryptionColumnKey
 	if pw.encryptionState != nil {
@@ -142,7 +141,7 @@ func (pw *ParquetWriter) SetSchemaHandlerFromJSON(jsonSchema string) error {
 	}
 	pw.SchemaHandler = sh
 	if err := pw.initSchema(); err != nil {
-		pw.SchemaHandler, pw.rowEncoder, pw.columnCompressors, pw.bloomFilters, pw.encodingsValidated = handler, encoder, compressors, filters, validated
+		pw.SchemaHandler, pw.rowEncoder, pw.columnCompressors, pw.bloomFilters = handler, encoder, compressors, filters
 		pw.Footer.Schema = footerSchema
 		if pw.encryptionState != nil {
 			pw.encryptionState.columnKeys = columnKeys

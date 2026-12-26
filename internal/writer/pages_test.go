@@ -1032,53 +1032,42 @@ func TestDataPageVersion(t *testing.T) {
 		type PlainDictStruct struct {
 			Field []byte `parquet:"name=field, type=BYTE_ARRAY, encoding=PLAIN_DICTIONARY"`
 		}
-		pw, _, err := createTestParquetWriter(new(PlainDictStruct), WithNP(1), WithDataPageVersion(2))
-		require.NoError(t, err)
-
-		err = pw.Write(context.Background(), PlainDictStruct{Field: []byte("test")})
+		_, buf, err := createTestParquetWriter(new(PlainDictStruct), WithNP(1), WithDataPageVersion(2))
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "PLAIN_DICTIONARY")
 		require.Contains(t, err.Error(), "v1")
+		require.Zero(t, buf.Len())
 	})
 
 	t.Run("delta_encoding_v1_rejected", func(t *testing.T) {
 		type DeltaStruct struct {
 			Field []byte `parquet:"name=field, type=BYTE_ARRAY, encoding=DELTA_LENGTH_BYTE_ARRAY"`
 		}
-		pw, _, err := createTestParquetWriter(new(DeltaStruct), WithNP(1))
-		require.NoError(t, err)
-
-		// Default is v1
-		require.Equal(t, int32(1), pw.dataPageVersion)
-
-		err = pw.Write(context.Background(), DeltaStruct{Field: []byte("test")})
+		_, buf, err := createTestParquetWriter(new(DeltaStruct), WithNP(1))
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "DELTA_LENGTH_BYTE_ARRAY")
 		require.Contains(t, err.Error(), "v2")
+		require.Zero(t, buf.Len())
 	})
 
 	t.Run("delta_binary_packed_v1_rejected", func(t *testing.T) {
 		type DeltaIntStruct struct {
 			Value int32 `parquet:"name=value, type=INT32, encoding=DELTA_BINARY_PACKED"`
 		}
-		pw, _, err := createTestParquetWriter(new(DeltaIntStruct), WithNP(1))
-		require.NoError(t, err)
-
-		// Default is v1
-		err = pw.Write(context.Background(), DeltaIntStruct{Value: 123})
+		_, buf, err := createTestParquetWriter(new(DeltaIntStruct), WithNP(1))
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "DELTA_BINARY_PACKED")
 		require.Contains(t, err.Error(), "v2")
+		require.Zero(t, buf.Len())
 	})
 
-	t.Run("validation_only_happens_once", func(t *testing.T) {
+	t.Run("valid_v1_writes_multiple_rows", func(t *testing.T) {
 		type SimpleStruct struct {
 			Value int32 `parquet:"name=value, type=INT32"`
 		}
 		pw, buf, err := createTestParquetWriter(new(SimpleStruct), WithNP(1))
 		require.NoError(t, err)
 
-		// Write multiple records - validation should only happen on first write
 		for i := range 100 {
 			require.NoError(t, pw.Write(context.Background(), SimpleStruct{Value: int32(i)}))
 		}

@@ -41,9 +41,6 @@ func (w *JSONWriter) Write(ctx context.Context, src any) error {
 	if err := w.checkWritable(); err != nil {
 		return err
 	}
-	if err := w.ensureEncodingsValidated(); err != nil {
-		return err
-	}
 	if err := w.rowEncoder.AppendJSON(src, w.valueOptions...); err != nil {
 		return &perr.RowError{Row: w.rowsAccepted, Err: err}
 	}

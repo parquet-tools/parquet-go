@@ -859,17 +859,18 @@ func TestFlush_FailedFileWriteMarksFileIncompleteAndClosedRejects(t *testing.T) 
 
 		// CSVWriter and JSONWriter v2 encoding validation errors & nil context.
 		var buf bytes.Buffer
-		cw, err := NewCSVWriter(ctx, []string{"name=a, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN_DICTIONARY"}, &buf, WithDataPageVersion(2))
-		require.NoError(t, err)
-		require.Error(t, cw.Write(ctx, []any{"x"}))
-		s := "x"
-		require.Error(t, cw.WriteString(ctx, []*string{&s}))
+		_, err = NewCSVWriter(ctx, []string{"name=a, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN_DICTIONARY"}, &buf, WithDataPageVersion(2))
+		require.ErrorContains(t, err, "PLAIN_DICTIONARY")
+		require.Zero(t, buf.Len())
 
-		jw, err := NewJSONWriter(ctx, `{"Tag":"name=root","Fields":[{"Tag":"name=a, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN_DICTIONARY"}]}`, &buf, WithDataPageVersion(2))
+		_, err = NewJSONWriter(ctx, `{"Tag":"name=root","Fields":[{"Tag":"name=a, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN_DICTIONARY"}]}`, &buf, WithDataPageVersion(2))
+		require.ErrorContains(t, err, "PLAIN_DICTIONARY")
+		require.Zero(t, buf.Len())
+
+		jw, err := NewJSONWriter(ctx, `{"Tag":"name=root","Fields":[{"Tag":"name=a, type=BYTE_ARRAY, convertedtype=UTF8"}]}`, &buf, WithDataPageVersion(2))
 		require.NoError(t, err)
 		//nolint:staticcheck // testing nil context guard
 		require.ErrorIs(t, jw.Write(nil, `{"a":"x"}`), perr.ErrInvalidOption)
-		require.Error(t, jw.Write(ctx, `{"a":"x"}`))
 	})
 }
 

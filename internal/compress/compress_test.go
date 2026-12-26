@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet/internal/perr"
 )
 
 func TestCompress(t *testing.T) {
@@ -486,4 +487,20 @@ func TestZeroDecompressedSizeLimit(t *testing.T) {
 	require.ErrorIs(t, c.CheckSize(1), ErrDecompressedSizeExceeded)
 	_, err := c.UncompressWithExpectedSize([]byte("x"), format.CompressionCodec_UNCOMPRESSED, 1)
 	require.ErrorIs(t, err, ErrDecompressedSizeExceeded)
+}
+
+func TestValidateCodec(t *testing.T) {
+	require.NoError(t, DefaultCompressor().ValidateCodec(format.CompressionCodec_UNCOMPRESSED))
+	require.ErrorIs(t, DefaultCompressor().ValidateCodec(format.CompressionCodec_LZO), perr.ErrUnsupported)
+
+	c, err := NewCompressor()
+	require.NoError(t, err)
+	require.NoError(t, c.ValidateCodec(format.CompressionCodec_SNAPPY))
+	require.ErrorIs(t, c.ValidateCodec(format.CompressionCodec_LZO), perr.ErrUnsupported)
+
+	restricted := &Compressor{codecs: map[format.CompressionCodec]*codec{
+		format.CompressionCodec_UNCOMPRESSED: defaultCodecs[format.CompressionCodec_UNCOMPRESSED],
+	}}
+	require.NoError(t, restricted.ValidateCodec(format.CompressionCodec_UNCOMPRESSED))
+	require.ErrorIs(t, restricted.ValidateCodec(format.CompressionCodec_SNAPPY), perr.ErrUnsupported)
 }

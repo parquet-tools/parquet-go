@@ -114,6 +114,9 @@ func (pw *ParquetWriter) initBase(ctx context.Context, w io.Writer, opts ...Writ
 		}
 		pw.compressor = c
 	}
+	if err := pw.defaultCompressor().ValidateCodec(pw.compressionType); err != nil {
+		return fmt.Errorf("WithCompressionCodec: %w", err)
+	}
 	if pw.encryptionConfig != nil {
 		state, err := newEncryptionState(ctx, *pw.encryptionConfig)
 		if err != nil {
@@ -144,7 +147,13 @@ func (pw *ParquetWriter) buildColumnCompressors() error {
 
 	shared := make(map[columnCompressorKey]*compress.Compressor)
 	for idx, info := range pw.SchemaHandler.Infos {
-		if info == nil || info.CompressionCodec == nil || info.CompressionLevel == nil {
+		if info == nil || info.CompressionCodec == nil {
+			continue
+		}
+		if err := pw.defaultCompressor().ValidateCodec(*info.CompressionCodec); err != nil {
+			return fmt.Errorf("column [%s]: %w", pw.columnPath(idx), err)
+		}
+		if info.CompressionLevel == nil {
 			continue
 		}
 		k := columnCompressorKey{*info.CompressionCodec, *info.CompressionLevel}
@@ -166,6 +175,13 @@ func (pw *ParquetWriter) buildColumnCompressors() error {
 		pw.columnCompressors[leaf] = shared[k]
 	}
 	return nil
+}
+
+func (pw *ParquetWriter) defaultCompressor() *compress.Compressor {
+	if pw.compressor != nil {
+		return pw.compressor
+	}
+	return compress.DefaultCompressor()
 }
 
 func (pw *ParquetWriter) compressorForColumn(leaf int) *compress.Compressor {
@@ -258,6 +274,5 @@ func (pw *ParquetWriter) initSchema() error {
 		}
 		pw.rowEncoder = enc
 	}
-	pw.encodingsValidated = false
 	return nil
 }

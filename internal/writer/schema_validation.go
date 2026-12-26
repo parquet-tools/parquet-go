@@ -24,6 +24,9 @@ func (pw *ParquetWriter) validateSchemaForWrite() error {
 	if err := pw.validateValueEncodings(); err != nil {
 		return err
 	}
+	if err := pw.SchemaHandler.ValidateEncodingsForDataPageVersion(pw.dataPageVersion); err != nil {
+		return fmt.Errorf("encoding validation: %w", err)
+	}
 	if idx, err := schema.ValidateElements(pw.SchemaHandler); err != nil {
 		return fmt.Errorf("column [%s]: %w", pw.columnPath(int(idx)), err)
 	}
