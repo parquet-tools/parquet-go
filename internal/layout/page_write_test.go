@@ -339,58 +339,12 @@ func TestPageEncodingValues(t *testing.T) {
 	require.NotEmpty(t, data)
 }
 
-func TestPageEncodingValuesErrorCases(t *testing.T) {
-	testCases := []struct {
-		name     string
-		encoding format.Encoding
-		dataType format.Type
-		values   []any
-		setup    func(*Page)
-		hasError bool
-	}{
-		{
-			name:     "rle_encoding_with_length",
-			encoding: format.Encoding_RLE,
-			dataType: format.Type_INT32,
-			values:   []any{int32(1)},
-			setup: func(page *Page) {
-				page.Info.Length = 4 // Valid bit width
-			},
-			hasError: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			page := NewDataPage()
-			page.Schema = &format.SchemaElement{
-				Type: &tc.dataType,
-				Name: "test_col",
-			}
-			page.Info = &schema.Tag{}
-			page.Info.Encoding = tc.encoding
-
-			if tc.setup != nil {
-				tc.setup(page)
-			}
-
-			_, err := page.EncodingValues(tc.values)
-			if tc.hasError {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
 func TestPageEncodingValuesWithDifferentEncodings(t *testing.T) {
 	testCases := []struct {
 		name     string
 		encoding format.Encoding
 		dataType format.Type
 		values   []any
-		bitWidth int32
 		hasError bool
 	}{
 		{
@@ -398,7 +352,6 @@ func TestPageEncodingValuesWithDifferentEncodings(t *testing.T) {
 			encoding: format.Encoding_RLE,
 			dataType: format.Type_INT32,
 			values:   []any{int32(1), int32(1), int32(2)},
-			bitWidth: 2,
 			hasError: false,
 		},
 		{
@@ -447,9 +400,6 @@ func TestPageEncodingValuesWithDifferentEncodings(t *testing.T) {
 			}
 			page.Info = &schema.Tag{}
 			page.Info.Encoding = tc.encoding
-			if tc.bitWidth > 0 {
-				page.Info.Length = tc.bitWidth
-			}
 
 			data, err := page.EncodingValues(tc.values)
 			if tc.hasError {

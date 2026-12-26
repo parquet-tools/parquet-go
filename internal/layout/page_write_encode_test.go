@@ -161,20 +161,31 @@ func TestComputeLevelHistograms_ByteArrayBytesValue(t *testing.T) {
 	require.Equal(t, int64(3), *page.UnencodedByteArrayDataBytes)
 }
 
-func TestEncodingValues_RLE_DefaultBitWidth(t *testing.T) {
+func TestEncodingValues_RLE_IgnoresTagLength(t *testing.T) {
 	for _, tc := range []struct {
 		typ  format.Type
 		vals []any
 	}{
 		{format.Type_INT32, []any{int32(1), int32(2)}},
 		{format.Type_INT64, []any{int64(1), int64(2)}},
-		{format.Type_BOOLEAN, []any{true, false}},
+		{format.Type_BOOLEAN, []any{true, true, true, true, true, true, true, true, false, true}},
 	} {
-		page := newPageWithEncoding(tc.typ, format.Encoding_RLE)
-		page.Info.Length = 0 // force the default bit-width branch
-		buf, err := page.EncodingValues(tc.vals)
-		require.NoError(t, err, tc.typ)
-		require.NotEmpty(t, buf, tc.typ)
+		for _, length := range []int32{0, 8, -1, 65} {
+			page := newPageWithEncoding(tc.typ, format.Encoding_RLE)
+			page.Info.Length = length
+			buf, err := page.EncodingValues(tc.vals)
+			require.NoError(t, err, "%v length=%d", tc.typ, length)
+			require.NotEmpty(t, buf, "%v length=%d", tc.typ, length)
+
+			dec, err := newValueDecoder(bytes.NewReader(buf), format.Encoding_RLE, tc.typ, uint64(len(tc.vals)), 0)
+			require.NoError(t, err, "%v length=%d", tc.typ, length)
+			got := make([]any, len(tc.vals))
+			for i := range tc.vals {
+				got[i], err = dec.next()
+				require.NoError(t, err, "%v length=%d index=%d", tc.typ, length, i)
+			}
+			require.Equal(t, tc.vals, got, "%v length=%d", tc.typ, length)
+		}
 	}
 }
 
