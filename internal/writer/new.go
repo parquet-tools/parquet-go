@@ -238,7 +238,7 @@ func (pw *ParquetWriter) start() error {
 		return err
 	}
 	if err := pw.writeMagicHeader(); err != nil {
-		return fmt.Errorf("write magic header: %w", err)
+		return perr.Errorf(perr.ErrIncompleteFile, "write magic header: %w", err)
 	}
 	pw.stopped = false
 	return nil

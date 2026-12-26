@@ -80,6 +80,9 @@ func (b *baseWriter) Schema() *SchemaHandler {
 
 // SetKeyValueMetadata replaces file-level metadata with a copy of entries, or clears it for nil or empty input.
 func (b *baseWriter) SetKeyValueMetadata(entries []*format.KeyValue) error {
+	if err := b.pw.FileErr(); err != nil {
+		return err
+	}
 	if b.pw.Stopped() {
 		return perr.ErrWriterClosed
 	}
@@ -88,6 +91,9 @@ func (b *baseWriter) SetKeyValueMetadata(entries []*format.KeyValue) error {
 
 // SetColumnKeyValueMetadata replaces metadata on one flushed chunk by zero-based row group and column chunk indexes.
 func (b *baseWriter) SetColumnKeyValueMetadata(rowGroupIndex, columnChunkIndex int32, entries []*format.KeyValue) error {
+	if err := b.pw.FileErr(); err != nil {
+		return err
+	}
 	if b.pw.Stopped() {
 		return perr.ErrWriterClosed
 	}

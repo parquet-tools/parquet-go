@@ -777,3 +777,32 @@ func TestWriterPointerAndInterfaceLevels(t *testing.T) {
 		require.JSONEq(t, `[{"r":[1,2],"l":[3,null],"m":{"a":4},"g":[{"a":null},{"a":5}]}]`, string(data))
 	})
 }
+
+type toggleFailWriter struct {
+	buf  bytes.Buffer
+	fail bool
+}
+
+func (w *toggleFailWriter) Write(p []byte) (int, error) {
+	if w.fail {
+		return 0, io.ErrClosedPipe
+	}
+	return w.buf.Write(p)
+}
+
+func TestWriterMetadataAfterFailedWrite(t *testing.T) {
+	ctx := t.Context()
+	// Allow the magic header and first row group, then fail on the second row group.
+	sink := &toggleFailWriter{}
+	w, err := parquet.NewWriter[testRow](ctx, sink, parquet.WithNP(1))
+	require.NoError(t, err)
+	require.NoError(t, w.Write(ctx, testRow{ID: 1, Name: "a"}))
+	require.NoError(t, w.Flush(ctx))
+
+	sink.fail = true
+	require.NoError(t, w.Write(ctx, testRow{ID: 2, Name: "b"}))
+	require.ErrorIs(t, w.Flush(ctx), parquet.ErrIncompleteFile)
+
+	require.ErrorIs(t, w.SetKeyValueMetadata([]*format.KeyValue{{Key: "k"}}), parquet.ErrIncompleteFile)
+	require.ErrorIs(t, w.SetColumnKeyValueMetadata(0, 0, []*format.KeyValue{{Key: "k"}}), parquet.ErrIncompleteFile)
+}

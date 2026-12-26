@@ -109,7 +109,6 @@ func (pw *ParquetWriter) flushTables() error {
 		pw.rowEncoder.Reset()
 		pw.size += batchBytes
 		pw.numRows += batchRows
-		pw.Footer.NumRows += batchRows
 		return nil
 	}
 
@@ -152,6 +151,5 @@ func (pw *ParquetWriter) flushTables() error {
 	pw.rowEncoder.Reset()
 	pw.mergePages(pageLists)
 	pw.numRows += batchRows
-	pw.Footer.NumRows += batchRows
 	return nil
 }
