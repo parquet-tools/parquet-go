@@ -192,6 +192,9 @@ func (b builder) createLeafSchema(item *Item, schemaElements *[]*format.SchemaEl
 	if err != nil {
 		return fmt.Errorf("create schema from tag map: %w", err)
 	}
+	if leaf.Kind() == reflect.Slice && leaf.Elem().Kind() != reflect.Uint8 {
+		return fmt.Errorf("field [%s]: %s does not accept %v", item.Info.InName, schema.GetType(), leaf)
+	}
 	if leaf.Kind() == reflect.String && IsBinary(schema) {
 		*binaryStrings = append(*binaryStrings, int32(len(*schemaElements)))
 	}

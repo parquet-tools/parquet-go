@@ -346,3 +346,22 @@ func TestHandleStructUnexportedEmbeddedPointer(t *testing.T) {
 	_, _, _, err := s.handleStruct(reflect.ValueOf(&o).Elem(), tc, 0, 0)
 	require.EqualError(t, err, `field "C": cannot set embedded pointer to unexported struct marshal.embeddedHidden`)
 }
+
+func TestUnmarshalRepeatedByteArrayIntoByteSlice(t *testing.T) {
+	js := `{"Tag":"name=root","Fields":[{"Tag":"name=v, inname=V, type=BYTE_ARRAY, repetitiontype=REPEATED"}]}`
+	sh, err := schema.NewSchemaHandlerFromJSON(js)
+	require.NoError(t, err)
+
+	type writeRow struct{ V [][]byte }
+	tables, err := encodeRows([]any{writeRow{V: [][]byte{[]byte("a"), []byte("b")}}}, sh)
+	require.NoError(t, err)
+
+	type badRow struct{ V []byte }
+	var bad []badRow
+	err = Unmarshal(tables, 0, 1, &bad, sh)
+	require.ErrorContains(t, err, "[]byte is one value, but a REPEATED field takes a slice of values")
+
+	var good []writeRow
+	require.NoError(t, Unmarshal(tables, 0, 1, &good, sh))
+	require.Equal(t, []writeRow{{V: [][]byte{[]byte("a"), []byte("b")}}}, good)
+}
