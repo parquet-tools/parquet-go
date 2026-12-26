@@ -82,6 +82,7 @@ func resolveClient(hosts []string, opts []Option) (hdfsClientIface, bool, option
 // hdfsFileReaderIface abstracts *hdfs.FileReader to allow testing.
 type hdfsFileReaderIface interface {
 	io.ReadSeeker
+	Stat() os.FileInfo
 	Close() error
 }
 
