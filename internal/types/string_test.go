@@ -1112,3 +1112,19 @@ func TestTimestampAnnotationFallback(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1705314600000), got)
 }
+
+func TestStrToParquetType_UnsupportedConvertedTypes(t *testing.T) {
+	pt := format.Type_BYTE_ARRAY
+	for _, ct := range []format.ConvertedType{
+		format.ConvertedType_LIST,
+		format.ConvertedType_MAP,
+		format.ConvertedType_MAP_KEY_VALUE,
+		format.ConvertedType(999),
+	} {
+		t.Run(fmt.Sprintf("%s_%d", ct, int64(ct)), func(t *testing.T) {
+			v, err := StrToParquetType("abc", &pt, &ct, 0, 0)
+			require.Nil(t, v)
+			require.ErrorContains(t, err, fmt.Sprintf("unsupported converted type %s (%d)", ct, int64(ct)))
+		})
+	}
+}

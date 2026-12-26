@@ -142,7 +142,7 @@ func StrToParquetType(s string, pT *format.Type, cT *format.ConvertedType, lengt
 		// These are BYTE_ARRAY types that should preserve the string value as-is
 		return s, nil
 	default:
-		return nil, nil
+		return nil, fmt.Errorf("unsupported converted type %s (%d)", *cT, int64(*cT))
 	}
 }
 
