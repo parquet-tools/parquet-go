@@ -102,6 +102,12 @@ func TestSetDistinctCount(t *testing.T) {
 		require.ErrorContains(t, err, "exceeds non-null value count 0")
 
 		require.NoError(t, pw.SetDistinctCount(leafIndex(t, pw.SchemaHandler, columnpath.Path{"opt_col"}), 0))
+		require.NoError(t, pw.SetDistinctCount(leafIndex(t, pw.SchemaHandler, columnpath.Path{"id"}), 0))
+		err = pw.Flush(ctx, true)
+		require.ErrorIs(t, err, perr.ErrInvalidOption)
+		require.ErrorContains(t, err, "distinct count 0 is invalid for 1 non-null values")
+
+		require.NoError(t, pw.SetDistinctCount(leafIndex(t, pw.SchemaHandler, columnpath.Path{"id"}), 1))
 		require.NoError(t, pw.WriteStop(ctx))
 
 		require.ErrorIs(t, pw.SetDistinctCount(leafIndex(t, pw.SchemaHandler, columnpath.Path{"id"}), 0), perr.ErrWriterClosed)

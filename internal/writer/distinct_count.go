@@ -48,6 +48,14 @@ func (pw *ParquetWriter) applyDistinctCount(leaf int, chunk *layout.Chunk) error
 			nonNull,
 		)
 	}
+	if count == 0 && nonNull > 0 {
+		return perr.Errorf(
+			perr.ErrInvalidOption,
+			"SetDistinctCount: column %s distinct count 0 is invalid for %d non-null values",
+			pw.leafName(leaf),
+			nonNull,
+		)
+	}
 	if md.Statistics == nil {
 		md.Statistics = format.NewStatistics()
 	}

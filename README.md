@@ -1011,7 +1011,7 @@ pw, err := parquet.NewWriter[MyStruct](ctx, fw,
 )
 ```
 
-**Distinct counts for caller-defined row groups.** `SetDistinctCount(index, count)` applies to the currently open row group. If `Write` automatically finishes a group partway through a batch, a count set beforehand can exceed that group's non-null value count and fail validation. A count set afterward applies only to the group then open. The writer clears the supplied counts after each group is written.
+**Distinct counts for caller-defined row groups.** `SetDistinctCount(index, count)` applies to the currently open row group. Validation runs when the row group flushes, so if `Write` automatically finishes a group partway through a batch, a count set beforehand can exceed that group's non-null value count—or be zero for a group with non-null values—and fail validation. A count set afterward applies only to the group then open. The writer clears the supplied counts after each group is written.
 
 To make each bounded batch one row group, use `WithRowGroupSize(math.MaxInt64)`, omit `WithFlushThreshold`, and call `Flush(ctx)` after every batch. This keeps size-based flushing from ending a practical batch early. Choose batches that fit in memory, since the writer buffers the group until you flush it. With encryption, keep each encrypted column below 32,768 data pages per batch. Reaching that limit forces a row-group boundary regardless of the byte settings.
 
@@ -1077,7 +1077,7 @@ Writers convert each row into column buffers during `Write`. Callers can reuse m
 Typed, CSV, and JSON writers accept a row before attempting an automatic flush. Recovery depends on where the error occurred.
 
 - A `*parquet.RowError` means the writer rejected the row. Correct and retry it, or skip it and continue. The next accepted row takes the rejected row's zero-based position.
-- A recoverable automatic-flush error means the writer already accepted the row. Correct the cause and call `Flush(ctx)`. Repeating `Write` would submit the row twice. For example, if the supplied distinct count exceeds the group's non-null value count, correct it with `SetDistinctCount` before retrying the flush.
+- A recoverable automatic-flush error means the writer already accepted the row. Correct the cause and call `Flush(ctx)`. Repeating `Write` would submit the row twice. For example, if the supplied distinct count exceeds the group's non-null value count or is zero for a group with non-null values, correct it with `SetDistinctCount` before retrying the flush.
 - If `errors.Is(err, parquet.ErrIncompleteFile)` is true, the writer is unusable. Discard the incomplete output.
 
 Errors from checks before conversion, such as a context already canceled on entry, occur before the writer accepts the row.
