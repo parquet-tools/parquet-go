@@ -62,6 +62,11 @@ func TestBaseReader(t *testing.T) {
 			require.NotNil(t, r.Footer())
 			require.Nil(t, r.FileCryptoMetaData())
 			require.NotNil(t, r.Schema())
+			snap := r.Schema()
+			snap.Infos[1].ExName = "mutated"
+			snap.SchemaElements[1].Type = nil
+			require.Equal(t, "id", r.Schema().Infos[1].ExName)
+			require.NotNil(t, r.Schema().SchemaElements[1].Type)
 			fsize, err := r.GetFooterSize(ctx)
 			require.NoError(t, err)
 			require.Positive(t, fsize)
