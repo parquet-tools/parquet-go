@@ -1,11 +1,22 @@
 package pio
 
-import "slices"
+import (
+	"math"
+	"slices"
+)
 
 // ByteRange represents a half-open byte interval [Offset, Offset+Length).
 type ByteRange struct {
 	Offset int64
 	Length int64
+}
+
+// end returns the exclusive end of r, saturating at math.MaxInt64 on overflow.
+func (r ByteRange) end() int64 {
+	if r.Offset > 0 && r.Length > math.MaxInt64-r.Offset {
+		return math.MaxInt64
+	}
+	return r.Offset + r.Length
 }
 
 // PlanSpans sorts ranges and merges those separated by at most gap bytes into spans of at most maxSpan bytes; a range longer than maxSpan stays whole for reserveSpans to split within the memory budget.
@@ -19,7 +30,7 @@ func PlanSpans(ranges []ByteRange, fileSize, gap, maxSpan int64) []ByteRange {
 			continue
 		}
 		start := max(r.Offset, 0)
-		end := min(r.Offset+r.Length, fileSize)
+		end := min(r.end(), fileSize)
 		if end <= start {
 			continue
 		}

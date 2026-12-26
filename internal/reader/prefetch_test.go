@@ -395,6 +395,13 @@ func TestReaderPrefetchCoalescingAndOptions(t *testing.T) {
 		require.False(t, ok)
 		origRG.Columns[0].MetaData = origMeta
 
+		// A chunk whose offset + length overflows int64 has no range to prefetch.
+		savedRangeOff := origMeta.DataPageOffset
+		origMeta.DataPageOffset = math.MaxInt64 - 1
+		_, ok = chunkRange(cb, 0)
+		require.False(t, ok)
+		origMeta.DataPageOffset = savedRangeOff
+
 		// Readers without a coalesced cache skip prefetch bookkeeping.
 		empty := &ParquetReader{}
 		empty.finishChunk(cb, 0)
