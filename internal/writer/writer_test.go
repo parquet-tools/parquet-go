@@ -276,26 +276,29 @@ func TestParquetWriter(t *testing.T) {
 		require.Greater(t, len(pw.Footer.Schema), 0)
 	})
 
-	t.Run("set_schema_handler_from_json_resets_state", func(t *testing.T) {
+	t.Run("set_schema_handler_from_json_validates_encodings", func(t *testing.T) {
 		var buf bytes.Buffer
-		fw := &buf
-		pw, err := NewParquetWriter(context.Background(), fw, new(struct{}), WithNP(1))
+		pw, err := NewParquetWriter(context.Background(), &buf, new(struct{}), WithNP(1), WithDataPageVersion(2))
 		require.NoError(t, err)
+		prevSchema := pw.SchemaHandler
 
-		// Simulate that encoding validation has already run
-		pw.encodingsValidated = true
+		badJSON := `{
+			"Tag": "name=parquet-go-root",
+			"Fields": [
+				{"Tag": "name=name, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN_DICTIONARY"}
+			]
+		}`
+		err = pw.SetSchemaHandlerFromJSON(badJSON)
+		require.ErrorContains(t, err, "PLAIN_DICTIONARY")
+		require.Same(t, prevSchema, pw.SchemaHandler)
 
-		jsonSchema := `{
+		goodJSON := `{
 			"Tag": "name=parquet-go-root",
 			"Fields": [
 				{"Tag": "name=name, type=BYTE_ARRAY, convertedtype=UTF8"}
 			]
 		}`
-		err = pw.SetSchemaHandlerFromJSON(jsonSchema)
-		require.NoError(t, err)
-
-		// encodingsValidated must be reset so the new schema gets validated on next Write
-		require.False(t, pw.encodingsValidated)
+		require.NoError(t, pw.SetSchemaHandlerFromJSON(goodJSON))
 	})
 
 	t.Run("set_schema_handler_from_json_invalid", func(t *testing.T) {

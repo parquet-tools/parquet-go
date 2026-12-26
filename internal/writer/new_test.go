@@ -14,6 +14,7 @@ import (
 	"github.com/parquet-tools/parquet/format"
 	"github.com/parquet-tools/parquet/internal/columnpath"
 	"github.com/parquet-tools/parquet/internal/common"
+	"github.com/parquet-tools/parquet/internal/perr"
 	"github.com/parquet-tools/parquet/internal/reader"
 	"github.com/parquet-tools/parquet/internal/schema"
 )
@@ -615,4 +616,46 @@ func TestNewParquetWriterStructCollectionLayout(t *testing.T) {
 			require.ErrorContains(t, err, tt.errMsg)
 		})
 	}
+}
+
+func TestWriterRejectsUnsupportedCodecBeforeIO(t *testing.T) {
+	ctx := t.Context()
+	type plainRow struct {
+		ID int32 `parquet:"name=id, type=INT32"`
+	}
+	type lzoColRow struct {
+		ID int32 `parquet:"name=id, type=INT32, compression=LZO"`
+	}
+
+	t.Run("default-codec-parquet", func(t *testing.T) {
+		var buf bytes.Buffer
+		_, err := NewParquetWriter(ctx, &buf, new(plainRow), WithCompressionCodec(format.CompressionCodec_LZO))
+		require.ErrorIs(t, err, perr.ErrUnsupported)
+		require.Zero(t, buf.Len())
+	})
+	t.Run("default-codec-csv", func(t *testing.T) {
+		var buf bytes.Buffer
+		_, err := NewCSVWriter(ctx, []string{"name=id, type=INT32"}, &buf, WithCompressionCodec(format.CompressionCodec_LZO))
+		require.ErrorIs(t, err, perr.ErrUnsupported)
+		require.Zero(t, buf.Len())
+	})
+	t.Run("default-codec-json", func(t *testing.T) {
+		var buf bytes.Buffer
+		_, err := NewJSONWriter(ctx, `{"Tag":"name=root","Fields":[{"Tag":"name=id, type=INT32"}]}`, &buf, WithCompressionCodec(format.CompressionCodec_LZO))
+		require.ErrorIs(t, err, perr.ErrUnsupported)
+		require.Zero(t, buf.Len())
+	})
+	t.Run("column-codec-parquet", func(t *testing.T) {
+		var buf bytes.Buffer
+		_, err := NewParquetWriter(ctx, &buf, new(lzoColRow))
+		require.ErrorIs(t, err, perr.ErrUnsupported)
+		require.Zero(t, buf.Len())
+	})
+	t.Run("column-codec-set-schema", func(t *testing.T) {
+		var buf bytes.Buffer
+		pw, err := NewParquetWriter(ctx, &buf, new(struct{}))
+		require.NoError(t, err)
+		err = pw.SetSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[{"Tag":"name=id, type=INT32, compression=LZO"}]}`)
+		require.ErrorIs(t, err, perr.ErrUnsupported)
+	})
 }

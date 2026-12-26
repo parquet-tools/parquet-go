@@ -153,6 +153,14 @@ func (c *Compressor) CheckSize(size int64) error {
 	return nil
 }
 
+// ValidateCodec reports an error if codec is not available on c.
+func (c *Compressor) ValidateCodec(codec format.CompressionCodec) error {
+	if _, ok := c.codecs[codec]; !ok {
+		return perr.Errorf(perr.ErrUnsupported, "unsupported compress method: %v", codec)
+	}
+	return nil
+}
+
 // Compress compresses data using the specified codec.
 func (c *Compressor) Compress(buf []byte, codec format.CompressionCodec) ([]byte, error) {
 	if impl, ok := c.codecs[codec]; ok {

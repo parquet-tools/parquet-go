@@ -43,9 +43,6 @@ func (w *CSVWriter) Write(ctx context.Context, src any) error {
 	if err := w.checkWritable(); err != nil {
 		return err
 	}
-	if err := w.ensureEncodingsValidated(); err != nil {
-		return err
-	}
 	val := reflect.Indirect(reflect.ValueOf(src))
 	if !val.IsValid() {
 		return &perr.RowError{Row: w.rowsAccepted, Err: fmt.Errorf("cannot write nil row")}
@@ -78,9 +75,6 @@ func (w *CSVWriter) WriteString(ctx context.Context, recsi any) error {
 		return err
 	}
 	if err := w.checkWritable(); err != nil {
-		return err
-	}
-	if err := w.ensureEncodingsValidated(); err != nil {
 		return err
 	}
 	var err error
