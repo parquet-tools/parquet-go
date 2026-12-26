@@ -7,6 +7,7 @@ import (
 	"github.com/parquet-tools/parquet/format"
 	"github.com/parquet-tools/parquet/internal/perr"
 	ireader "github.com/parquet-tools/parquet/internal/reader"
+	"github.com/parquet-tools/parquet/internal/schema"
 )
 
 // errReaderClosed reports a read, skip, reset, or schema change on a closed reader.
@@ -75,9 +76,9 @@ func (b *baseReader) GetFooterSize(ctx context.Context) (uint32, error) {
 	return b.pr.GetFooterSize(ctx)
 }
 
-// Schema returns the SchemaHandler governing this reader.
+// Schema returns an independent copy of the schema governing this reader.
 func (b *baseReader) Schema() *SchemaHandler {
-	return b.pr.SchemaHandler
+	return schema.Snapshot(b.pr.SchemaHandler)
 }
 
 // RowGroupSortingColumns returns a copy of the sorting-column metadata for rowGroupIndex.
