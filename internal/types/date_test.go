@@ -1,6 +1,7 @@
 package types
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -36,6 +37,27 @@ func TestConvertDateLogicalValue_NamedInt32(t *testing.T) {
 func TestConvertDateLogicalValue_NonInt32(t *testing.T) {
 	result := ConvertDateLogicalValue(int64(365))
 	require.Equal(t, int64(365), result)
+}
+
+func TestConvertDateLogicalValue_YearBoundaries(t *testing.T) {
+	type days int32
+	for _, tc := range []struct {
+		name string
+		val  any
+		want any
+	}{
+		{"min_iso_year", int32(-719528), "0000-01-01"},
+		{"max_iso_year", int32(2932896), "9999-12-31"},
+		{"before_year_0", int32(-719529), int32(-719529)},
+		{"after_year_9999", int32(2932897), int32(2932897)},
+		{"min_int32", int32(math.MinInt32), int32(math.MinInt32)},
+		{"max_int32", int32(math.MaxInt32), int32(math.MaxInt32)},
+		{"named_out_of_range", days(2932897), days(2932897)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, ConvertDateLogicalValue(tc.val))
+		})
+	}
 }
 
 func TestParseDateString(t *testing.T) {

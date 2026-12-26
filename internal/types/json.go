@@ -171,9 +171,11 @@ func parquetTypeToJSONTypeWithConverted(val any, pT *format.Type, cT *format.Con
 	switch *cT {
 	case format.ConvertedType_DECIMAL:
 		return RenderDecimal(val, pT, precision, scale)
-	case format.ConvertedType_UTF8, format.ConvertedType_DATE,
+	case format.ConvertedType_UTF8,
 		format.ConvertedType_INT_32, format.ConvertedType_INT_64:
 		return val, nil
+	case format.ConvertedType_DATE:
+		return ConvertDateLogicalValue(val), nil
 	case format.ConvertedType_TIME_MILLIS:
 		if v, ok := valueInt32(val); ok {
 			return TIME_MILLISToTimeFormat(v), nil

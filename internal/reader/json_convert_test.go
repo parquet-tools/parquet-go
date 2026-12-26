@@ -1611,8 +1611,6 @@ func TestConvertToJSONFriendlyNamedIntegers(t *testing.T) {
 		Small cents `parquet:"name=small, type=INT32, convertedtype=UINT_8"`
 		Big   ticks `parquet:"name=big, type=INT64, convertedtype=UINT_64"`
 	}
-	// The legacy DATE annotation passes the day count through; the logical one renders the date.
-	days := map[string]any{"logical": "2024-01-01", "converted": cents(19723)}
 	for _, annotation := range []string{"logical", "converted"} {
 		t.Run(annotation, func(t *testing.T) {
 			sh, err := schema.NewSchemaHandlerFromStruct(new(row))
@@ -1631,7 +1629,7 @@ func TestConvertToJSONFriendlyNamedIntegers(t *testing.T) {
 			require.Equal(t, map[string]any{
 				"Price": json.Number("2.56"),
 				"Total": json.Number("-2.56"),
-				"Day":   days[annotation],
+				"Day":   "2024-01-01",
 				"Clock": "01:02:03.004",
 				"Stamp": "2023-11-14T22:13:20.123456Z",
 				"Small": uint8(255),

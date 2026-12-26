@@ -81,7 +81,7 @@ func ConvertIntegerLogicalValue(val any, pt *format.Type, it *format.IntType) (a
 	return itypes.RenderInteger(val, pt, it)
 }
 
-// ConvertDateLogicalValue renders a DATE value as an ISO date.
+// ConvertDateLogicalValue renders a DATE value as an ISO date, keeping the day count outside years 0000-9999.
 func ConvertDateLogicalValue(val any) (any, error) {
 	if val != nil && reflect.TypeOf(val).Kind() != reflect.Int32 {
 		return val, fmt.Errorf("%w: DATE requires int32, got %T", ErrUnrenderable, val)
