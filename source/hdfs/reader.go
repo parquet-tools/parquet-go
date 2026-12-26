@@ -94,6 +94,10 @@ func (r *Reader) ReadAtContext(ctx context.Context, p []byte, off int64) (int, e
 	if err != nil {
 		return 0, err
 	}
+	// Real hdfs.FileReader.Seek rejects offsets past the size when the handle was opened, so report truncation as unexpected EOF.
+	if info := h.file.Stat(); info != nil && off > info.Size() {
+		return 0, errors.Join(io.ErrUnexpectedEOF, r.pool.discard(h))
+	}
 	// Even a seek to the current offset can disconnect the upstream block reader.
 	if h.offset != off {
 		if _, err := h.file.Seek(off, io.SeekStart); err != nil {
@@ -110,8 +114,13 @@ func (r *Reader) ReadAtContext(ctx context.Context, p []byte, off int64) (int, e
 	}
 	n, err := io.ReadFull(h.file, want)
 	h.offset += int64(n)
-	if (pastEnd && err == nil) || errors.Is(err, io.ErrUnexpectedEOF) {
+	switch {
+	case err == nil && pastEnd:
 		err = io.EOF
+	case err == io.EOF || err == io.ErrUnexpectedEOF:
+		err = io.ErrUnexpectedEOF
+	case errors.Is(err, io.EOF):
+		err = fmt.Errorf("%w: %v", io.ErrUnexpectedEOF, err)
 	}
 	if err != nil || h.offset >= r.size {
 		if closeErr := r.pool.discard(h); closeErr != nil {

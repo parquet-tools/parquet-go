@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -32,6 +33,7 @@ func (f fakeFileInfo) Sys() any           { return nil }
 
 type fakeHdfsFileReader struct {
 	r        *bytes.Reader
+	size     int64
 	seeks    *atomic.Int64
 	seekErr  error
 	readErr  error
@@ -39,6 +41,10 @@ type fakeHdfsFileReader struct {
 	block    chan struct{}
 	entered  chan struct{}
 	closed   atomic.Bool
+}
+
+func (f *fakeHdfsFileReader) Stat() os.FileInfo {
+	return fakeFileInfo{size: f.size}
 }
 
 func (f *fakeHdfsFileReader) Read(p []byte) (int, error) {
@@ -63,6 +69,20 @@ func (f *fakeHdfsFileReader) Seek(offset int64, whence int) (int64, error) {
 	}
 	if f.seekErr != nil {
 		return 0, f.seekErr
+	}
+	var target int64
+	switch whence {
+	case io.SeekStart:
+		target = offset
+	case io.SeekCurrent:
+		target = f.size - int64(f.r.Len()) + offset
+	case io.SeekEnd:
+		target = f.size + offset
+	default:
+		return 0, fmt.Errorf("invalid whence: %d", whence)
+	}
+	if target < 0 || target > f.size {
+		return 0, fmt.Errorf("invalid resulting offset: %d", target)
 	}
 	return f.r.Seek(offset, whence)
 }
@@ -107,8 +127,10 @@ func (c *fakeHdfsClient) Open(name string) (hdfsFileReaderIface, error) {
 	if c.openErr != nil {
 		return nil, c.openErr
 	}
+	data := c.files[name]
 	return &fakeHdfsFileReader{
-		r:        bytes.NewReader(c.files[name]),
+		r:        bytes.NewReader(data),
+		size:     int64(len(data)),
 		seeks:    &c.seeks,
 		seekErr:  c.seekErr,
 		readErr:  c.readErr,
@@ -278,6 +300,52 @@ func TestReaderPoolErrorAndClosePaths(t *testing.T) {
 	_, err = rReadErr.ReadAt(make([]byte, 4), 0)
 	require.ErrorContains(t, err, "read failed")
 	require.NoError(t, rReadErr.Close())
+
+	// A stream ending before Stat's reported size returns io.ErrUnexpectedEOF, not io.EOF.
+	truncClient := &fakeHdfsClient{
+		files: map[string][]byte{"/f": []byte("0123456789")},
+	}
+	rTrunc, err := NewReader(ctx, nil, "/f", withClientIface(truncClient), WithStreamLimit(1))
+	require.NoError(t, err)
+	truncClient.files["/f"] = []byte("01")
+	n, err := rTrunc.ReadAt(make([]byte, 4), 0)
+	require.Equal(t, 2, n)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	n, err = rTrunc.ReadAt(make([]byte, 4), 2)
+	require.Zero(t, n)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	n, err = rTrunc.ReadAt(make([]byte, 4), 4)
+	require.Zero(t, n)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	n, err = rTrunc.ReadAt(make([]byte, 12), 0)
+	require.Equal(t, 2, n)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.NoError(t, rTrunc.Close())
+
+	// A wrapped io.EOF becomes io.ErrUnexpectedEOF while keeping the client's message;
+	// a wrapped io.ErrUnexpectedEOF passes through unchanged without duplicating the prefix.
+	wrappedEOFClient := &fakeHdfsClient{
+		files:   map[string][]byte{"/f": []byte("0123456789")},
+		readErr: fmt.Errorf("datanode short read: %w", io.EOF),
+	}
+	rWrappedEOF, err := NewReader(ctx, nil, "/f", withClientIface(wrappedEOFClient), WithStreamLimit(1))
+	require.NoError(t, err)
+	_, err = rWrappedEOF.ReadAt(make([]byte, 4), 0)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.NotErrorIs(t, err, io.EOF)
+	require.ErrorContains(t, err, "datanode short read")
+	require.NoError(t, rWrappedEOF.Close())
+
+	wrappedUnexpClient := &fakeHdfsClient{
+		files:   map[string][]byte{"/f": []byte("0123456789")},
+		readErr: fmt.Errorf("datanode short read: %w", io.ErrUnexpectedEOF),
+	}
+	rWrappedUnexp, err := NewReader(ctx, nil, "/f", withClientIface(wrappedUnexpClient), WithStreamLimit(1))
+	require.NoError(t, err)
+	_, err = rWrappedUnexp.ReadAt(make([]byte, 4), 0)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.EqualError(t, err, "datanode short read: unexpected EOF")
+	require.NoError(t, rWrappedUnexp.Close())
 
 	// Close while a handle is checked out exercises put-after-close, idle close error, and owned client close error.
 	block := make(chan struct{})
