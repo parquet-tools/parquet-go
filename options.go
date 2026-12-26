@@ -46,8 +46,9 @@ type ValueModeOption interface {
 	JSONConvertOption
 }
 
-// GeospatialConvertOption configures geospatial rendering for both ConvertToJSONFriendly and ConvertValue.
+// GeospatialConvertOption configures geospatial rendering and parsing for JSONWriter, CSVWriter, ConvertToJSONFriendly, and ConvertValue; typed Writer[T] ignores it.
 type GeospatialConvertOption interface {
+	WriterOption
 	JSONConvertOption
 	ValueOption
 }
@@ -105,8 +106,13 @@ func (o valueModeOpt) applyJSONConvert(dst *[]ireader.JSONConvertOption) {
 }
 
 type geospatialOpt struct {
-	json  ireader.JSONConvertOption
-	value itypes.ValueOption
+	writer iwriter.WriterOption
+	json   ireader.JSONConvertOption
+	value  itypes.ValueOption
+}
+
+func (o geospatialOpt) applyWriter(cfg *writerConfig) {
+	cfg.internalOpts = append(cfg.internalOpts, o.writer)
 }
 
 func (o geospatialOpt) applyJSONConvert(dst *[]ireader.JSONConvertOption) {
@@ -241,9 +247,17 @@ func WithValueMode(m ValueMode) ValueModeOption {
 	return valueModeOpt{writer: iwriter.WithValueMode(m), value: itypes.WithValueMode(m), json: ireader.WithValueMode(m)}
 }
 
-// WithGeospatialConfig sets the geospatial rendering and parsing configuration.
+// WithGeospatialConfig sets the geospatial rendering and parsing configuration from a copy of cfg taken at the call; typed Writer[T] ignores it.
 func WithGeospatialConfig(cfg *GeospatialConfig) GeospatialConvertOption {
-	return geospatialOpt{json: ireader.WithGeospatialConfig(cfg), value: itypes.WithGeospatialConfig(cfg)}
+	if cfg != nil {
+		cp := *cfg
+		cfg = &cp
+	}
+	return geospatialOpt{
+		writer: iwriter.WithGeospatialConfig(cfg),
+		json:   ireader.WithGeospatialConfig(cfg),
+		value:  itypes.WithGeospatialConfig(cfg),
+	}
 }
 
 // WithEnforceUTF8 validates UTF-8 on STRING/JSON/ENUM values.

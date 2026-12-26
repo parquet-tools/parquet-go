@@ -110,6 +110,13 @@ func WithValueMode(m types.ValueMode) WriterOption {
 	})
 }
 
+// WithGeospatialConfig sets the geospatial format for GEOMETRY and GEOGRAPHY columns in JSONWriter and CSVWriter; ParquetWriter ignores it.
+func WithGeospatialConfig(cfg *types.GeospatialConfig) WriterOption {
+	return writerOptionFunc(func(pw *ParquetWriter) {
+		pw.valueOptions = append(pw.valueOptions, types.WithGeospatialConfig(cfg))
+	})
+}
+
 // WithEnforceUTF8 validates text columns in typed and CSV rows and the entire JSON input.
 func WithEnforceUTF8(enabled bool) WriterOption {
 	return writerOptionFunc(func(pw *ParquetWriter) {

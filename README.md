@@ -710,6 +710,8 @@ A `GEOMETRY` or `GEOGRAPHY` column is a `BYTE_ARRAY` holding WKB. Unlike every o
 
 `JSONWriter` is handed the object itself, which is the one case where a primitive column takes a JSON object rather than a scalar. `CSVWriter` has no way to carry an object, so a geospatial cell is the JSON text of that same object.
 
+Both writers read the mode from `parquet.WithGeospatialConfig`—the same option used by `ConvertValue` and `ConvertToJSONFriendly`—so passing the reader's config lets a writer parse back what the reader rendered. Typed `Writer[T]` ignores this option because it accepts raw WKB byte slices directly.
+
 GeoJSON mode cannot always carry the bytes back:
 
 | Limit | Consequence |

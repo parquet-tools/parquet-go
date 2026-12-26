@@ -806,3 +806,59 @@ func TestWriterMetadataAfterFailedWrite(t *testing.T) {
 	require.ErrorIs(t, w.SetKeyValueMetadata([]*format.KeyValue{{Key: "k"}}), parquet.ErrIncompleteFile)
 	require.ErrorIs(t, w.SetColumnKeyValueMetadata(0, 0, []*format.KeyValue{{Key: "k"}}), parquet.ErrIncompleteFile)
 }
+
+func TestWriterWithGeospatialConfig(t *testing.T) {
+	ctx := t.Context()
+	geoCfg := parquet.NewGeospatialConfig(
+		parquet.WithGeometryJSONMode(parquet.GeospatialModeGeoJSON),
+		parquet.WithGeospatialGeoJSONAsFeature(false),
+	)
+	geoOpt := parquet.WithGeospatialConfig(geoCfg)
+	// Mutating geoCfg after creating geoOpt must not affect writers or converters.
+	geoCfg.GeometryJSONMode = parquet.GeospatialModeHex
+	geoCfg.GeoJSONAsFeature = true
+	pointJSON := `{"type":"Point","coordinates":[1,2]}`
+
+	checkRoundTrip := func(t *testing.T, raw []byte) {
+		t.Helper()
+		r, err := parquet.NewReader[any](ctx, bytes.NewReader(raw), int64(len(raw)))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, r.Close()) }()
+		rows := make([]any, 1)
+		n, err := r.Read(ctx, rows)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+
+		friendly, err := parquet.ConvertToJSONFriendly(rows[0], r.Schema(), geoOpt)
+		require.NoError(t, err)
+		data, err := json.Marshal(friendly)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"g":`+pointJSON+`}`, string(data))
+
+		gVal := reflect.ValueOf(rows[0]).Field(0).Interface()
+		converted, err := parquet.ConvertValue(gVal, r.Schema().SchemaElements[1], geoOpt)
+		require.NoError(t, err)
+		valData, err := json.Marshal(converted)
+		require.NoError(t, err)
+		require.JSONEq(t, pointJSON, string(valData))
+	}
+
+	t.Run("json-writer", func(t *testing.T) {
+		var buf bytes.Buffer
+		schemaJSON := `{"Tag":"name=root","Fields":[{"Tag":"name=g, type=BYTE_ARRAY, logicaltype=GEOMETRY"}]}`
+		w, err := parquet.NewJSONWriter(ctx, schemaJSON, &buf, geoOpt)
+		require.NoError(t, err)
+		require.NoError(t, w.Write(ctx, `{"g":`+pointJSON+`}`))
+		require.NoError(t, w.Close())
+		checkRoundTrip(t, buf.Bytes())
+	})
+
+	t.Run("csv-writer", func(t *testing.T) {
+		var buf bytes.Buffer
+		w, err := parquet.NewCSVWriter(ctx, []string{"name=g, type=BYTE_ARRAY, logicaltype=GEOMETRY"}, &buf, geoOpt)
+		require.NoError(t, err)
+		require.NoError(t, w.WriteString(ctx, []*string{&pointJSON}))
+		require.NoError(t, w.Close())
+		checkRoundTrip(t, buf.Bytes())
+	})
+}
