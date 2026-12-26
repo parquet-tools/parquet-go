@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"gocloud.dev/blob"
 
@@ -21,8 +22,12 @@ var (
 // Writer streams writes to a GoCloud CDK blob object.
 // The caller retains ownership of the underlying blob.Bucket.
 type Writer struct {
-	writer *blob.Writer
+	mu     sync.Mutex
+	writer io.WriteCloser
 	closed bool
+
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // NewWriter creates a Writer for key in b using ctx.
@@ -59,19 +64,28 @@ func (w *Writer) WriteContext(ctx context.Context, p []byte) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if w.closed || w.writer == nil {
 		return 0, fmt.Errorf("writer is closed")
 	}
 	return w.writer.Write(p)
 }
 
-// Close commits the blob upload. Repeated calls are no-ops.
+// Close commits the blob upload. Repeated calls return the first result.
 func (w *Writer) Close() error {
-	if w.closed || w.writer == nil {
-		return nil
-	}
-	w.closed = true
-	return w.writer.Close()
+	w.closeOnce.Do(func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.closed = true
+		if w.writer != nil {
+			w.closeErr = w.writer.Close()
+		}
+	})
+	return w.closeErr
 }
 
 // CloseContext commits the blob upload and reports both ctx.Err() and any close error.
