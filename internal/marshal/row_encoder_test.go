@@ -3,6 +3,7 @@ package marshal
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/parquet-tools/parquet/internal/layout"
@@ -332,6 +333,44 @@ func TestRowEncoderAllTypesContainersAndErrors(t *testing.T) {
 	require.Equal(t, int64(8), physicalValueSize(float64(1)))
 	require.Equal(t, int64(6), physicalValueSize("ab"))
 	require.Equal(t, int64(8), physicalValueSize(struct{}{}))
+}
+
+func TestRowEncoderResetReleasesJSONState(t *testing.T) {
+	sch, err := schema.NewSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[{"Tag":"name=entries, type=MAP","Fields":[{"Tag":"name=key, type=BYTE_ARRAY, convertedtype=UTF8"},{"Tag":"name=value, type=INT32"}]}]}`)
+	require.NoError(t, err)
+	opts := []types.ValueOption{types.WithEnforceUTF8(true)}
+	re, err := NewRowEncoder(sch, opts...)
+	require.NoError(t, err)
+	row := func(n int) string {
+		entries := make([]string, n)
+		for i := range entries {
+			entries[i] = fmt.Sprintf(`"k%d":%d`, i, i)
+		}
+		return `{"entries":{` + strings.Join(entries, ",") + `}}`
+	}
+	require.NoError(t, re.AppendJSON(row(200), opts...))
+	strict := re.jsonDecoder.strict
+	require.NotNil(t, strict)
+	require.NotEmpty(t, re.jsonDecoder.keyTrackers)
+	require.NoError(t, re.AppendJSON(row(3), opts...))
+	require.Same(t, strict, re.jsonDecoder.strict, "rows in a batch share the decoder")
+	nodes := len(re.jsonNodeBuf.nodes)
+
+	// Reset ends the batch: the decoder goes, while the nodes its largest row took stay.
+	re.Reset()
+	require.Nil(t, re.jsonDecoder.strict)
+	require.Nil(t, re.jsonDecoder.keyTrackers)
+	require.Len(t, re.jsonNodeBuf.nodes, nodes)
+
+	// A batch of small rows lets the large row's nodes go.
+	require.NoError(t, re.AppendJSON(row(2), opts...))
+	re.Reset()
+	require.Less(t, cap(re.jsonNodeBuf.nodes), nodes/4, "the large row's nodes are no longer reachable")
+	require.Nil(t, re.jsonStack)
+
+	require.NoError(t, re.AppendJSON(row(1), opts...))
+	require.Equal(t, []any{"k0"}, tableAt(t, sch, re.Tables(), "entries", "key_value", "key").Values)
+	require.EqualValues(t, 1, re.NumRows())
 }
 
 func BenchmarkRowEncoderPerRow_Flat(b *testing.B) {

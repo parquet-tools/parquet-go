@@ -28,6 +28,7 @@ type RowEncoder struct {
 	structPlans   map[structPlanKey]*structPlan
 	jsonNodeBuf   *nodePool
 	jsonStack     []*jsonNode
+	jsonDecoder   jsonRowDecoder
 	bufferedBytes int64
 	numRows       int64
 }
@@ -144,6 +145,12 @@ func (re *RowEncoder) Reset() {
 			tbl.DefinitionLevels = tbl.DefinitionLevels[:0]
 			tbl.RepetitionLevels = tbl.RepetitionLevels[:0]
 		}
+	}
+	// JSON state grows to fit the largest row: the decoder lasts one batch, and spare nodes are trimmed.
+	re.jsonDecoder = jsonRowDecoder{}
+	if re.jsonNodeBuf != nil && re.jsonNodeBuf.trim() {
+		// The stack's spare room may still point at nodes the pool dropped.
+		re.jsonStack = nil
 	}
 	re.numRows = 0
 	re.bufferedBytes = 0

@@ -1,6 +1,10 @@
 package marshal
 
 import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -167,4 +171,201 @@ func TestRowEncoderAppendJSONRollsBackRepeatedVariant(t *testing.T) {
 	require.NoError(t, got.AppendJSON(last))
 	require.NoError(t, want.AppendJSON(last))
 	same()
+}
+
+func TestAppendJSONReusesDecoderAfterFailedRows(t *testing.T) {
+	const mapSchema = `{"Tag":"name=root","Fields":[{"Tag":"name=entries, type=MAP","Fields":[%s,{"Tag":"name=value, type=INT32"}]}]}`
+	nested := func(x int, inner string) string {
+		return fmt.Sprintf(`{"entries":{%q:%d}}`, fmt.Sprintf(`{"x":%d,"m":%s}`, x, inner), x)
+	}
+	// state names the decoder the encoder holds and each of its trackers, to compare across rows.
+	state := func(re *RowEncoder) (*strictJSONDecoder, map[int32]*mapKeyTracker) {
+		return re.jsonDecoder.strict, maps.Clone(re.jsonDecoder.keyTrackers)
+	}
+	for _, enforceUTF8 := range []bool{false, true} {
+		opts := []types.ValueOption{types.WithEnforceUTF8(enforceUTF8)}
+		t.Run(fmt.Sprintf("scalar/enforceUTF8=%v", enforceUTF8), func(t *testing.T) {
+			sch, err := schema.NewSchemaHandlerFromJSON(fmt.Sprintf(mapSchema, `{"Tag":"name=key, type=DOUBLE"}`))
+			require.NoError(t, err)
+			re, err := NewRowEncoder(sch, opts...)
+			require.NoError(t, err)
+			require.NoError(t, re.AppendJSON(`{"entries":{"1":1,"2":2}}`, opts...))
+			strict, trackers := state(re)
+			require.Len(t, trackers, 1)
+			require.Equal(t, enforceUTF8, strict != nil)
+			require.ErrorContains(t, re.AppendJSON(`{"entries":{"3":3,"3.0":4}}`, opts...), `duplicate MAP key: "3" and "3.0"`)
+			require.Error(t, re.AppendJSON(`{"entries":{"4":4,"5":"five"}}`, opts...))
+			// Keys the failed rows wrote are gone from the tracker as well as from the tables.
+			require.NoError(t, re.AppendJSON(`{"entries":{"3":30,"4":40}}`, opts...))
+			lastStrict, lastTrackers := state(re)
+			require.Same(t, strict, lastStrict, "rows share the strict decoder")
+			for index, tracker := range trackers {
+				require.Same(t, tracker, lastTrackers[index], "rows share the tracker")
+			}
+
+			keys := tableAt(t, sch, re.Tables(), "entries", "key_value", "key")
+			values := tableAt(t, sch, re.Tables(), "entries", "key_value", "value")
+			var rows []map[float64]int32
+			for i, rl := range keys.RepetitionLevels {
+				if rl == 0 {
+					rows = append(rows, map[float64]int32{})
+				}
+				rows[len(rows)-1][keys.Values[i].(float64)] = values.Values[i].(int32)
+			}
+			require.Equal(t, []map[float64]int32{{1: 1, 2: 2}, {3: 30, 4: 40}}, rows)
+		})
+		t.Run(fmt.Sprintf("nested/enforceUTF8=%v", enforceUTF8), func(t *testing.T) {
+			const key = `{"Tag":"name=key","Fields":[{"Tag":"name=x, type=INT64"},{"Tag":"name=m, type=MAP","Fields":[{"Tag":"name=key, type=DOUBLE"},{"Tag":"name=value, type=INT64"}]}]}`
+			sch, err := schema.NewSchemaHandlerFromJSON(fmt.Sprintf(mapSchema, key))
+			require.NoError(t, err)
+			re, err := NewRowEncoder(sch, opts...)
+			require.NoError(t, err)
+			first := nested(1, `{"0":0,"1":1}`)
+			require.NoError(t, re.AppendJSON(first, opts...))
+			strict, inner := state(re)
+			require.Len(t, inner, 1, "one outer entry leaves only the inner MAP tracked")
+			// One fails inside a key's MAP, the other after its keys' MAPs were written and sorted.
+			require.ErrorContains(t, re.AppendJSON(nested(2, `{"5":0,"5.0":1}`), opts...), `duplicate MAP key: "5" and "5.0"`)
+			x3, x4 := `{"x":3,"m":{"0":0,"1":1}}`, `{"x":4,"m":{"1":1,"0":0}}`
+			twice := fmt.Sprintf(`{"entries":{%q:3,%q:4}}`, x3, `{"m":{"1":1,"0":0},"x":3}`)
+			require.ErrorContains(t, re.AppendJSON(twice, opts...), "duplicate MAP key")
+			// The outer tracker saw x3 in the failed row and must not still hold it.
+			last := fmt.Sprintf(`{"entries":{%q:3,%q:4}}`, x3, x4)
+			require.NoError(t, re.AppendJSON(last, opts...))
+			lastStrict, lastTrackers := state(re)
+			require.Same(t, strict, lastStrict, "rows share the strict decoder")
+			require.Len(t, lastTrackers, 2)
+			for index, tracker := range inner {
+				require.Same(t, tracker, lastTrackers[index], "rows share the inner tracker")
+			}
+
+			// The outer entries keep Go map order, so their columns are compared as sets of paired values.
+			fresh, err := NewRowEncoder(sch, opts...)
+			require.NoError(t, err)
+			require.NoError(t, fresh.AppendJSON(first, opts...))
+			require.NoError(t, fresh.AppendJSON(last, opts...))
+			for i, want := range fresh.Tables() {
+				got := re.Tables()[i]
+				require.ElementsMatch(t, want.Values, got.Values, "column %d", i)
+				require.Equal(t, want.DefinitionLevels, got.DefinitionLevels, "column %d", i)
+				require.Equal(t, want.RepetitionLevels, got.RepetitionLevels, "column %d", i)
+			}
+			xs := tableAt(t, sch, re.Tables(), "entries", "key_value", "key", "x").Values
+			values := tableAt(t, sch, re.Tables(), "entries", "key_value", "value").Values
+			for i, x := range xs {
+				require.Equal(t, int32(x.(int64)), values[i], "entry %d keeps its value", i)
+			}
+		})
+	}
+}
+
+func TestAppendJSONRecoversFromDecodeErrors(t *testing.T) {
+	sch, err := schema.NewSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[{"Tag":"name=s, type=BYTE_ARRAY, convertedtype=UTF8"}]}`)
+	require.NoError(t, err)
+	const (
+		accepted = iota
+		rejected
+		rejectedWhenStrict // and otherwise read as U+FFFD
+	)
+	// Rows alternate between string and []byte, and each failing one is followed by a good one.
+	rows := []struct {
+		row   any
+		fate  int
+		value string
+	}{
+		{`{"s":"a"}`, accepted, "a"},
+		{`{"s":`, rejected, ""},
+		{[]byte(`{"s":"b"}`), accepted, "b"},
+		{[]byte("{\"s\":\"\xff\"}"), rejectedWhenStrict, "\uFFFD"},
+		{`{"s":"c"}`, accepted, "c"},
+		{`{"s":"\ud800"}`, rejectedWhenStrict, "\uFFFD"},
+		{[]byte(`{"s":"d"}`), accepted, "d"},
+	}
+	for _, enforceUTF8 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enforceUTF8=%v", enforceUTF8), func(t *testing.T) {
+			opts := []types.ValueOption{types.WithEnforceUTF8(enforceUTF8)}
+			re, err := NewRowEncoder(sch, opts...)
+			require.NoError(t, err)
+			var want []any
+			for i, tc := range rows {
+				err := re.AppendJSON(tc.row, opts...)
+				if tc.fate == rejected || (tc.fate == rejectedWhenStrict && enforceUTF8) {
+					require.ErrorContains(t, err, "decode JSON row", "row %d", i)
+				} else {
+					require.NoError(t, err, "row %d", i)
+					want = append(want, tc.value)
+				}
+				require.Zero(t, re.jsonDecoder.text.Size(), "row %d is released", i)
+				require.Zero(t, re.jsonDecoder.data.Size(), "row %d is released", i)
+			}
+			require.Equal(t, want, tableAt(t, sch, re.Tables(), "s").Values)
+		})
+	}
+}
+
+func TestAppendJSONLargeRowsUseOwnDecoder(t *testing.T) {
+	sch, err := schema.NewSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[{"Tag":"name=entries, type=MAP","Fields":[{"Tag":"name=key","Fields":[{"Tag":"name=x, type=INT64"}]},{"Tag":"name=value, type=INT32"}]}]}`)
+	require.NoError(t, err)
+	opts := []types.ValueOption{types.WithEnforceUTF8(true)}
+	re, err := NewRowEncoder(sch, opts...)
+	require.NoError(t, err)
+	require.NoError(t, re.AppendJSON(fmt.Sprintf(`{"entries":{%q:1,%q:2}}`, `{"x":1}`, `{"x":2}`), opts...))
+	strict, trackers := re.jsonDecoder.strict, maps.Clone(re.jsonDecoder.keyTrackers)
+	require.Len(t, trackers, 1)
+
+	// Key names hold fields the schema skips, so a row past the limit is mostly names.
+	skipped := strings.Repeat("z", jsonReuseLimit)
+	name := func(x int) string { return fmt.Sprintf(`{"x":%d,"skipped":%q}`, x, skipped) }
+	large := fmt.Sprintf(`{"entries":{%q:3,%q:4}}`, name(3), name(4))
+	require.NoError(t, re.AppendJSON(large, opts...))
+	require.ErrorContains(t, re.AppendJSON(fmt.Sprintf(`{"entries":{%q:5,%q:6}}`, name(5), name(5)+" "), opts...), "duplicate MAP key")
+	require.Same(t, strict, re.jsonDecoder.strict, "large rows leave the kept decoder alone")
+	require.Len(t, re.jsonDecoder.keyTrackers, len(trackers))
+	for index, tracker := range trackers {
+		require.Same(t, tracker, re.jsonDecoder.keyTrackers[index])
+		names := slices.Collect(maps.Values(tracker.values))
+		require.NotEmpty(t, names)
+		for _, kept := range append(names, slices.Collect(maps.Values(tracker.seen))...) {
+			require.Less(t, len(kept), len(skipped), "a large row's key names are not kept")
+		}
+	}
+	require.EqualValues(t, 2, re.NumRows())
+
+	at := func(n int) any { return strings.Repeat(" ", n) }
+	require.Same(t, &re.jsonDecoder, re.jsonDecoderFor(at(jsonReuseLimit)))
+	require.NotSame(t, &re.jsonDecoder, re.jsonDecoderFor(at(jsonReuseLimit+1)))
+	require.NotSame(t, &re.jsonDecoder, re.jsonDecoderFor([]byte(strings.Repeat(" ", jsonReuseLimit+1))))
+}
+
+// BenchmarkAppendJSON writes 1,000 rows per op of 20 string fields (flat) or a 20-entry MAP (map).
+func BenchmarkAppendJSON(b *testing.B) {
+	var fields, props, entries []string
+	for i := range 20 {
+		fields = append(fields, fmt.Sprintf(`{"Tag":"name=f%d, type=BYTE_ARRAY, convertedtype=UTF8"}`, i))
+		props = append(props, fmt.Sprintf(`"f%d":"value-%d"`, i, i))
+		entries = append(entries, fmt.Sprintf(`"key%d":%d`, i, i))
+	}
+	for _, tc := range []struct{ name, schema, row string }{
+		{"flat", `{"Tag":"name=root","Fields":[` + strings.Join(fields, ",") + `]}`, `{` + strings.Join(props, ",") + `}`},
+		{"map", `{"Tag":"name=root","Fields":[{"Tag":"name=entries, type=MAP","Fields":[{"Tag":"name=key, type=BYTE_ARRAY, convertedtype=UTF8"},{"Tag":"name=value, type=INT32"}]}]}`, `{"entries":{` + strings.Join(entries, ",") + `}}`},
+	} {
+		for _, enforceUTF8 := range []bool{false, true} {
+			b.Run(fmt.Sprintf("%s/enforceUTF8=%v", tc.name, enforceUTF8), func(b *testing.B) {
+				sch, err := schema.NewSchemaHandlerFromJSON(tc.schema)
+				require.NoError(b, err)
+				opts := []types.ValueOption{types.WithEnforceUTF8(enforceUTF8)}
+				re, err := NewRowEncoder(sch, opts...)
+				require.NoError(b, err)
+				b.ReportAllocs()
+				for b.Loop() {
+					for range 1000 {
+						if err := re.AppendJSON(tc.row, opts...); err != nil {
+							b.Fatal(err)
+						}
+					}
+					re.Reset()
+				}
+			})
+		}
+	}
 }
