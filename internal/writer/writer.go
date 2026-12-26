@@ -119,8 +119,14 @@ func (pw *ParquetWriter) checkWritable() error {
 	return nil
 }
 
+// FileErr returns the sticky incomplete-file error, if any.
+func (pw *ParquetWriter) FileErr() error { return pw.fileErr }
+
 // SetSchemaHandlerFromJSON replaces the schema before any row is written; a rejected schema leaves the writer unchanged.
 func (pw *ParquetWriter) SetSchemaHandlerFromJSON(jsonSchema string) error {
+	if pw.fileErr != nil {
+		return pw.fileErr
+	}
 	if pw.stopped {
 		return perr.ErrWriterClosed
 	}

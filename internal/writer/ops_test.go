@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet/internal/columnpath"
 	"github.com/parquet-tools/parquet/internal/common"
 	"github.com/parquet-tools/parquet/internal/layout"
 	"github.com/parquet-tools/parquet/internal/perr"
@@ -901,7 +902,7 @@ func TestFlushTables_AtomicRollbackOnError(t *testing.T) {
 	pw.compressionType = origCodec
 	require.Error(t, err)
 	require.Equal(t, int64(1), pw.numRows)
-	require.Equal(t, int64(1), pw.Footer.NumRows)
+	require.Equal(t, int64(0), pw.Footer.NumRows)
 	require.Equal(t, []any{"alpha"}, dictRec.DictSlice)
 	require.Len(t, pw.pagesBuf[dictCol], 1)
 
@@ -919,6 +920,50 @@ func TestFlushTables_AtomicRollbackOnError(t *testing.T) {
 	require.Error(t, pw2.flushTables())
 	require.Nil(t, pw2.dictRecs[dictCol])
 	require.Empty(t, pw2.pagesBuf)
+}
+
+func TestFlushBuildChunksFailureLeavesWriterConsistent(t *testing.T) {
+	type rec struct {
+		Dict  string `parquet:"name=dict, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN_DICTIONARY"`
+		Plain *int32 `parquet:"name=plain, type=INT32, encoding=PLAIN"`
+	}
+	ctx := t.Context()
+	var buf bytes.Buffer
+	pw, err := NewParquetWriter(ctx, &buf, new(rec), WithNP(1), WithCompressionCodec(format.CompressionCodec_UNCOMPRESSED))
+	require.NoError(t, err)
+
+	// Two distinct values fit in bit width 1; leaf 1 fails distinct count validation.
+	require.NoError(t, pw.Write(ctx, rec{Dict: "a"}))
+	require.NoError(t, pw.Write(ctx, rec{Dict: "b"}))
+	require.NoError(t, pw.SetDistinctCount(leafIndex(t, pw.SchemaHandler, columnpath.Path{"plain"}), 5))
+
+	err = pw.Flush(ctx, true)
+	require.ErrorIs(t, err, perr.ErrInvalidOption)
+	require.Equal(t, int64(0), pw.Footer.NumRows)
+	require.Empty(t, pw.Footer.RowGroups)
+
+	// Add more distinct dictionary values (widening bit width to 2), fix distinct count, and close.
+	// Earlier dictionary pages in pagesBuf must remain unfinalized so they re-encode at bit width 2.
+	v := int32(7)
+	require.NoError(t, pw.Write(ctx, rec{Dict: "c", Plain: &v}))
+	require.NoError(t, pw.Write(ctx, rec{Dict: "d", Plain: &v}))
+	require.NoError(t, pw.SetDistinctCount(leafIndex(t, pw.SchemaHandler, columnpath.Path{"plain"}), 1))
+	require.NoError(t, pw.WriteStop(ctx))
+	require.Equal(t, int64(4), pw.Footer.NumRows)
+
+	// Verify the first batch's page was re-encoded at bit width 2 rather than kept at width 1.
+	dictCol := pw.Footer.RowGroups[0].Columns[0]
+	header, headerLen := rawPageHeaderAt(t, buf.Bytes(), dictCol.MetaData.DataPageOffset)
+	require.Equal(t, format.Encoding_RLE_DICTIONARY, header.DataPageHeader.Encoding)
+	require.Equal(t, int32(2), header.DataPageHeader.NumValues)
+	require.Equal(t, byte(2), buf.Bytes()[dictCol.MetaData.DataPageOffset+int64(headerLen)])
+
+	pr, err := reader.NewParquetReader(ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()), new(rec))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
+	got := make([]rec, pr.GetNumRows())
+	require.NoError(t, pr.Read(ctx, &got))
+	require.Equal(t, []rec{{Dict: "a"}, {Dict: "b"}, {Dict: "c", Plain: &v}, {Dict: "d", Plain: &v}}, got)
 }
 
 func TestFlushThreshold(t *testing.T) {

@@ -77,7 +77,15 @@ func (pw *ParquetWriter) buildDictionaryChunk(leaf int, pages []*layout.Page, co
 	if len(dictRec.DictSlice) > 1 {
 		bitWidth = int32(bits.Len(uint(len(dictRec.DictSlice) - 1)))
 	}
-	if err := layout.FinalizeDictDataPagesWithOption(pages, bitWidth, layout.PageWriteOption{
+	// Shallow-copy buffered pages so a later column failure leaves pagesBuf untouched for retry.
+	finalized := make([]*layout.Page, len(pages))
+	for i, page := range pages {
+		if page != nil {
+			cp := *page
+			finalized[i] = &cp
+		}
+	}
+	if err := layout.FinalizeDictDataPagesWithOption(finalized, bitWidth, layout.PageWriteOption{
 		Context:         pw.context(),
 		CompressType:    compressionType,
 		DataPageVersion: pw.dataPageVersion,
@@ -96,7 +104,7 @@ func (pw *ParquetWriter) buildDictionaryChunk(leaf int, pages []*layout.Page, co
 	if err != nil {
 		return nil, fmt.Errorf("convert dict rec to dict page for column %s: %w", pw.leafName(leaf), err)
 	}
-	chunk, err := layout.PagesToDictChunk(append([]*layout.Page{dictPage}, pages...))
+	chunk, err := layout.PagesToDictChunk(append([]*layout.Page{dictPage}, finalized...))
 	if err != nil {
 		return nil, fmt.Errorf("convert pages to dict chunk for column %s: %w", pw.leafName(leaf), err)
 	}

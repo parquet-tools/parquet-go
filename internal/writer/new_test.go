@@ -658,4 +658,17 @@ func TestWriterRejectsUnsupportedCodecBeforeIO(t *testing.T) {
 		err = pw.SetSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[{"Tag":"name=id, type=INT32, compression=LZO"}]}`)
 		require.ErrorIs(t, err, perr.ErrUnsupported)
 	})
+	t.Run("magic-write-error-is-incomplete-file", func(t *testing.T) {
+		_, err := NewParquetWriter(ctx, failAfterNWriter{limit: 2}, new(plainRow))
+		require.ErrorIs(t, err, perr.ErrIncompleteFile)
+	})
+}
+
+type failAfterNWriter struct{ limit int }
+
+func (w failAfterNWriter) Write(p []byte) (int, error) {
+	if len(p) > w.limit {
+		return w.limit, io.ErrShortWrite
+	}
+	return 0, io.ErrShortWrite
 }

@@ -234,7 +234,6 @@ func (pw *ParquetWriter) buildRowGroup(chunks []*layout.Chunk) *layout.RowGroup 
 	}
 	rowGroup.RowGroupHeader.NumRows = pw.numRows
 	rowGroup.RowGroupHeader.SortingColumns = cloneSortingColumns(pw.sortingColumns)
-	pw.numRows = 0
 	return rowGroup
 }
 
@@ -294,7 +293,6 @@ func (pw *ParquetWriter) flushBuffered(flag bool) error {
 		if err != nil {
 			return fmt.Errorf("build chunks: %w", err)
 		}
-		clear(pw.dictRecs)
 
 		rowGroup := pw.buildRowGroup(chunks)
 
@@ -310,12 +308,15 @@ func (pw *ParquetWriter) flushBuffered(flag bool) error {
 		}
 
 		pw.Footer.RowGroups = append(pw.Footer.RowGroups, rowGroup.RowGroupHeader)
+		pw.Footer.NumRows += rowGroup.RowGroupHeader.NumRows
+		pw.numRows = 0
 
 		if err := pw.serializeBloomFilters(); err != nil {
 			pw.fileErr = perr.Errorf(perr.ErrIncompleteFile, "serialize bloom filters: %w", err)
 			return pw.fileErr
 		}
 
+		clear(pw.dictRecs)
 		pw.maxEncryptedPagesBuffered = 0
 		pw.size = 0
 		pw.pagesBuf = nil
