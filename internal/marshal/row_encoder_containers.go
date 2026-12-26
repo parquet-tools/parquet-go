@@ -208,11 +208,11 @@ func (re *RowEncoder) encodeSlice(cn *compiledNode, val reflect.Value, dl, rl in
 }
 
 func (re *RowEncoder) encodeMap(cn *compiledNode, val reflect.Value, dl, rl int32, guard *cycle.Guard) error {
-	if val.Len() == 0 {
-		return re.appendNil(cn, dl, rl)
-	}
 	if cn.mapKey == nil || cn.mapVal == nil {
 		return fmt.Errorf("unexpected map for column %s", cn.exPath)
+	}
+	if val.Len() == 0 {
+		return re.appendNil(cn, dl, rl)
 	}
 	iter := val.MapRange()
 	j := 0

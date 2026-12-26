@@ -110,6 +110,9 @@ func compileNode(sh *schema.SchemaHandler, idx int32, leafNodes []*compiledNode)
 	}
 	se, inName := sh.SchemaElements[idx], sh.Infos[idx].InName
 	maxDL, maxRL := schema.MaxLevels(sh, idx)
+	// A key-only MAP has no value column and writes as its struct group, and a MAP's key_value group is not a MAP itself.
+	isMap := schema.IsMapAnnotated(se) || (se.GetConvertedType() == format.ConvertedType_MAP_KEY_VALUE && !schema.IsMapKeyValue(sh, idx))
+	_, isKeyOnlyMap := schema.KeyOnlyMapKey(sh, idx)
 	cn := &compiledNode{
 		idx:             idx,
 		inName:          inName,
@@ -122,7 +125,7 @@ func compileNode(sh *schema.SchemaHandler, idx int32, leafNodes []*compiledNode)
 		isRepeated:      se.GetRepetitionType() == format.FieldRepetitionType_REPEATED,
 		isVariant:       se.LogicalType != nil && se.LogicalType.VARIANT != nil,
 		isUnknown:       se.LogicalType != nil && se.LogicalType.UNKNOWN != nil,
-		isMapStruct:     !se.IsSetConvertedType(),
+		isMapStruct:     !schema.IsListAnnotated(se) && (!isMap || isKeyOnlyMap),
 		leafIdx:         -1,
 		maxDL:           maxDL,
 		maxRL:           maxRL,

@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/parquet-tools/parquet/internal/layout"
-	"github.com/parquet-tools/parquet/internal/types"
-
 	"github.com/stretchr/testify/require"
 
+	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet/internal/layout"
 	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet/internal/types"
 )
 
 type benchFlatRow struct {
@@ -977,5 +977,96 @@ func TestRowEncoderVariantErrors(t *testing.T) {
 		_, err = encodeRows(data, sh)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "missing required children")
+	})
+}
+
+func TestRowEncoderLogicalTypeOnlyCollections(t *testing.T) {
+	req := format.FieldRepetitionType_REQUIRED
+	opt := format.FieldRepetitionType_OPTIONAL
+	rep := format.FieldRepetitionType_REPEATED
+	one, two := int32(1), int32(2)
+	tStr := format.Type_BYTE_ARRAY
+	tInt32 := format.Type_INT32
+
+	t.Run("logical-map-string-keys", func(t *testing.T) {
+		elems := []*format.SchemaElement{
+			{Name: "root", NumChildren: &one},
+			{Name: "m", RepetitionType: &opt, NumChildren: &one, LogicalType: &format.LogicalType{MAP: format.NewMapType()}},
+			{Name: "key_value", RepetitionType: &rep, NumChildren: &two},
+			{Name: "key", Type: &tStr, RepetitionType: &req, LogicalType: &format.LogicalType{STRING: format.NewStringType()}},
+			{Name: "value", Type: &tInt32, RepetitionType: &opt},
+		}
+		sh, err := schema.NewSchemaHandlerFromSchemaList(elems)
+		require.NoError(t, err)
+		type row struct{ M map[string]int32 }
+		tables, err := encodeRows([]any{row{M: map[string]int32{"a": 1}}}, sh)
+		require.NoError(t, err)
+		var got []row
+		require.NoError(t, Unmarshal(tables, 0, 1, &got, sh))
+		require.Equal(t, []row{{M: map[string]int32{"a": 1}}}, got)
+	})
+
+	t.Run("logical-map-int-keys", func(t *testing.T) {
+		elems := []*format.SchemaElement{
+			{Name: "root", NumChildren: &one},
+			{Name: "m", RepetitionType: &opt, NumChildren: &one, LogicalType: &format.LogicalType{MAP: format.NewMapType()}},
+			{Name: "key_value", RepetitionType: &rep, NumChildren: &two},
+			{Name: "key", Type: &tInt32, RepetitionType: &req},
+			{Name: "value", Type: &tInt32, RepetitionType: &opt},
+		}
+		sh, err := schema.NewSchemaHandlerFromSchemaList(elems)
+		require.NoError(t, err)
+		type row struct{ M map[int32]int32 }
+		tables, err := encodeRows([]any{row{M: map[int32]int32{7: 9}}}, sh)
+		require.NoError(t, err)
+		var got []row
+		require.NoError(t, Unmarshal(tables, 0, 1, &got, sh))
+		require.Equal(t, []row{{M: map[int32]int32{7: 9}}}, got)
+	})
+
+	t.Run("logical-key-only-map", func(t *testing.T) {
+		ctKV := format.ConvertedType_MAP_KEY_VALUE
+		for name, kvCT := range map[string]*format.ConvertedType{
+			"plain-kv":     nil,
+			"annotated-kv": &ctKV,
+		} {
+			t.Run(name, func(t *testing.T) {
+				elems := []*format.SchemaElement{
+					{Name: "root", NumChildren: &one},
+					{Name: "m", RepetitionType: &opt, NumChildren: &one, LogicalType: &format.LogicalType{MAP: format.NewMapType()}},
+					{Name: "key_value", RepetitionType: &rep, NumChildren: &one, ConvertedType: kvCT},
+					{Name: "key", Type: &tInt32, RepetitionType: &req},
+				}
+				sh, err := schema.NewSchemaHandlerFromSchemaList(elems)
+				require.NoError(t, err)
+				tables, err := encodeRows([]any{map[string]any{
+					"M": map[string]any{
+						"Key_value": []map[string]any{{"Key": int32(3)}, {"Key": int32(5)}},
+					},
+				}}, sh)
+				require.NoError(t, err)
+				require.Equal(t, []any{int32(3), int32(5)}, tables[0].Values)
+			})
+		}
+	})
+
+	t.Run("logical-list-rejects-map", func(t *testing.T) {
+		elems := []*format.SchemaElement{
+			{Name: "root", NumChildren: &one},
+			{Name: "l", RepetitionType: &opt, NumChildren: &one, LogicalType: &format.LogicalType{LIST: format.NewListType()}},
+			{Name: "list", RepetitionType: &rep, NumChildren: &one},
+			{Name: "element", Type: &tInt32, RepetitionType: &opt},
+		}
+		sh, err := schema.NewSchemaHandlerFromSchemaList(elems)
+		require.NoError(t, err)
+		for name, val := range map[string]any{
+			"non-empty": map[string]any{"List": []int32{1}},
+			"empty":     map[string]any{},
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, err := encodeRows([]any{map[string]any{"L": val}}, sh)
+				require.ErrorContains(t, err, "unexpected map for column l")
+			})
+		}
 	})
 }
