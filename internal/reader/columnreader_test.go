@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -362,36 +363,41 @@ func requireResetForCursorOperations(t *testing.T, pr *ParquetReader) {
 }
 
 func TestCancelledMultiColumnSkipRequiresReset(t *testing.T) {
-	ctx := t.Context()
-	pr := newCancellationReader(t)
-	// Exercise the page-reading skip path on a file without an offset index.
-	for _, chunk := range pr.Footer.RowGroups[0].Columns {
-		chunk.OffsetIndexOffset = nil
-		chunk.OffsetIndexLength = nil
+	for _, np := range []int64{1, 2} {
+		t.Run(fmt.Sprintf("np=%d", np), func(t *testing.T) {
+			ctx := t.Context()
+			pr := newCancellationReader(t, WithNP(np))
+			// Exercise the page-reading skip path on a file without an offset index.
+			for _, chunk := range pr.Footer.RowGroups[0].Columns {
+				chunk.OffsetIndexOffset = nil
+				chunk.OffsetIndexLength = nil
+			}
+			skipCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			for _, cb := range pr.ColumnBuffers {
+				cb.r = cancelDuringRead{cb.r, cancel, false}
+			}
+			err := pr.SkipRows(skipCtx, 1)
+			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorIs(t, err, ErrResetRequired)
+			// Only the columns started before the first read cancelled skipCtx can consume a row.
+			advanced := 0
+			for _, cb := range pr.ColumnBuffers {
+				if cb.DataTable != nil && len(cb.DataTable.Values) > 0 {
+					require.Equal(t, []any{int32(1), int32(2), int32(3)}, cb.DataTable.Values)
+					advanced++
+				}
+			}
+			require.Positive(t, advanced)
+			require.LessOrEqual(t, int64(advanced), np)
+			require.ErrorIs(t, pr.Reset(skipCtx), context.Canceled)
+			requireResetForCursorOperations(t, pr)
+			require.NoError(t, pr.Reset(ctx))
+			rows := make([]cancellationRow, 2)
+			require.NoError(t, pr.Read(ctx, &rows))
+			require.Equal(t, []cancellationRow{{0, 0, 0}, {1, 1, 1}}, rows)
+		})
 	}
-	skipCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	for _, cb := range pr.ColumnBuffers {
-		cb.r = cancelDuringRead{cb.r, cancel, false}
-	}
-	err := pr.SkipRows(skipCtx, 1)
-	require.ErrorIs(t, err, context.Canceled)
-	require.ErrorIs(t, err, ErrResetRequired)
-	// Only the first column consumed a row before dispatch stopped.
-	advanced := 0
-	for _, cb := range pr.ColumnBuffers {
-		if cb.DataTable != nil && len(cb.DataTable.Values) > 0 {
-			require.Equal(t, []any{int32(1), int32(2), int32(3)}, cb.DataTable.Values)
-			advanced++
-		}
-	}
-	require.Equal(t, 1, advanced)
-	require.ErrorIs(t, pr.Reset(skipCtx), context.Canceled)
-	requireResetForCursorOperations(t, pr)
-	require.NoError(t, pr.Reset(ctx))
-	rows := make([]cancellationRow, 2)
-	require.NoError(t, pr.Read(ctx, &rows))
-	require.Equal(t, []cancellationRow{{0, 0, 0}, {1, 1, 1}}, rows)
 }
 
 func TestColumnFailureRequiresReset(t *testing.T) {
@@ -484,21 +490,111 @@ func TestColumnOperationFailureClearedWithBuffer(t *testing.T) {
 }
 
 func TestCancelledSkipBeforeDispatchCanRetry(t *testing.T) {
-	ctx := t.Context()
-	pr := newCancellationReader(t)
-	cr, err := NewParquetColumnReader(ctx, pr.r, pr.fileSize, WithNP(1))
-	require.NoError(t, err)
-	defer func() { require.NoError(t, cr.ReadStop(ctx)) }()
+	for _, np := range []int64{1, 4} {
+		t.Run(fmt.Sprintf("np=%d", np), func(t *testing.T) {
+			ctx := t.Context()
+			pr := newCancellationReader(t)
+			cr, err := NewParquetColumnReader(ctx, pr.r, pr.fileSize, WithNP(np))
+			require.NoError(t, err)
+			defer func() { require.NoError(t, cr.ReadStop(ctx)) }()
 
-	skipCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	err = cr.SkipRows(skipCtx, 2)
-	require.ErrorIs(t, err, context.Canceled)
-	require.NotErrorIs(t, err, ErrResetRequired)
-	require.NoError(t, cr.SkipRows(ctx, 2))
-	rows := make([]cancellationRow, 1)
-	require.NoError(t, cr.Read(ctx, &rows))
-	require.Equal(t, []cancellationRow{{2, 2, 2}}, rows)
+			skipCtx, cancel := context.WithCancel(ctx)
+			cancel()
+			err = cr.SkipRows(skipCtx, 2)
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotErrorIs(t, err, ErrResetRequired)
+			require.NoError(t, cr.SkipRows(ctx, 2))
+			rows := make([]cancellationRow, 1)
+			require.NoError(t, cr.Read(ctx, &rows))
+			require.Equal(t, []cancellationRow{{2, 2, 2}}, rows)
+		})
+	}
+}
+
+func TestColumnPanicRequiresReset(t *testing.T) {
+	for _, operation := range []string{"read", "skip"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := t.Context()
+			pr := newCancellationReader(t)
+			// Skips read pages too when the file has no offset index.
+			for _, chunk := range pr.Footer.RowGroups[0].Columns {
+				chunk.OffsetIndexOffset = nil
+				chunk.OffsetIndexLength = nil
+			}
+			first := -1
+			for leaf, cb := range pr.ColumnBuffers {
+				cb.r = panicAfterFirstColumn{cb.r, leaf, &first}
+			}
+			rows := make([]cancellationRow, 1)
+			require.PanicsWithValue(t, "column read failed", func() {
+				if operation == "read" {
+					_ = pr.Read(ctx, &rows)
+				} else {
+					_ = pr.SkipRows(ctx, 1)
+				}
+			})
+			require.Equal(t, []any{int32(1), int32(2), int32(3)}, pr.ColumnBuffers[first].DataTable.Values, "the first column moved on")
+			requireResetForCursorOperations(t, pr)
+			require.NoError(t, pr.Reset(ctx))
+			require.NoError(t, pr.Read(ctx, &rows))
+			require.Equal(t, []cancellationRow{{0, 0, 0}}, rows)
+		})
+	}
+}
+
+// panicAfterFirstColumn reads for whichever column reads first and panics for any other.
+type panicAfterFirstColumn struct {
+	io.ReaderAt
+	leaf  int
+	first *int
+}
+
+func (r panicAfterFirstColumn) ReadAt(p []byte, off int64) (int, error) {
+	if *r.first < 0 {
+		*r.first = r.leaf
+	}
+	if *r.first != r.leaf {
+		panic("column read failed")
+	}
+	return r.ReaderAt.ReadAt(p, off)
+}
+
+func TestVisitColumnsRunsInlineWhenOneColumnRunsAtATime(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		np      int64
+		columns int
+		inline  bool
+	}{
+		{"np_1", 1, 3, true},
+		{"one_column", 4, 1, true},
+		{"parallel", 4, 3, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := newCancellationReader(t, WithNP(tc.np))
+			for leaf := range pr.ColumnBuffers {
+				if leaf >= tc.columns {
+					delete(pr.ColumnBuffers, leaf)
+				}
+			}
+			caller := goroutineID()
+			var mu sync.Mutex
+			onCaller := map[int]bool{}
+			started, err := pr.visitColumns(func(leaf int) error {
+				mu.Lock()
+				defer mu.Unlock()
+				onCaller[leaf] = goroutineID() == caller
+				return nil
+			})
+			require.NoError(t, err)
+			require.True(t, started)
+			want := map[int]bool{}
+			for leaf := range tc.columns {
+				want[leaf] = tc.inline
+			}
+			require.Equal(t, want, onCaller)
+		})
+	}
 }
 
 func TestReadColumnResultsDoNotAliasLaterRows(t *testing.T) {
