@@ -245,11 +245,6 @@ func floatFitsInteger(kind reflect.Kind, n float64) bool {
 	return t >= bounds.lower && t < bounds.upper
 }
 
-// overflowsFloat32 reports a finite value that rounds to an infinity as a float32.
-func overflowsFloat32(n float64) bool {
-	return !math.IsInf(n, 0) && math.IsInf(float64(float32(n)), 0)
-}
-
 func setPrimitiveValue(po reflect.Value, val any) error {
 	if !po.IsValid() {
 		return fmt.Errorf("invalid reflect value encountered before setting value")
@@ -278,7 +273,7 @@ func setPrimitiveValue(po reflect.Value, val any) error {
 		if value.CanFloat() && (po.CanInt() || po.CanUint()) && !floatFitsInteger(poType.Kind(), value.Float()) {
 			return fmt.Errorf("value %v out of range for %v", val, poType)
 		}
-		if value.CanFloat() && poType.Kind() == reflect.Float32 && overflowsFloat32(value.Float()) {
+		if value.CanFloat() && poType.Kind() == reflect.Float32 && types.OverflowsFloat32(value.Float()) {
 			return fmt.Errorf("value %v out of range for %v", val, poType)
 		}
 		if integerOutOfRange(po, value) {

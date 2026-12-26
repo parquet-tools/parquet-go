@@ -333,7 +333,7 @@ func jsonFloatValue(val reflect.Value, typeName string, bitSize int) (float64, b
 	if !ok {
 		return 0, false, nil
 	}
-	if bitSize == 32 && !math.IsInf(f, 0) && math.Abs(f) > math.MaxFloat32 {
+	if bitSize == 32 && OverflowsFloat32(f) {
 		return 0, true, fmt.Errorf("%s value %v is out of range", typeName, f)
 	}
 	// Only the upper bound is checked: tiny magnitudes round to zero, as in every float
