@@ -22,7 +22,7 @@ type TypeList struct {
 	FixedLenByteArray []byte  `parquet:"name=FixedLenByteArray, type=FIXED_LEN_BYTE_ARRAY, length=10"`
 
 	Utf8             string `parquet:"name=utf8, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN_DICTIONARY"`
-	Int_8            int32  `parquet:"name=int_8, type=INT32, convertedtype=INT32, convertedtype=INT_8"`
+	Int_8            int32  `parquet:"name=int_8, type=INT32, convertedtype=INT_8"`
 	Int_16           int32  `parquet:"name=int_16, type=INT32, convertedtype=INT_16"`
 	Int_32           int32  `parquet:"name=int_32, type=INT32, convertedtype=INT_32"`
 	Int_64           int64  `parquet:"name=int_64, type=INT64, convertedtype=INT_64"`
@@ -50,7 +50,7 @@ type TypeList struct {
 	Decimal5 int32 `parquet:"name=decimal5, type=INT32, scale=2, precision=9, logicaltype=DECIMAL, logicaltype.precision=9, logicaltype.scale=2"`
 
 	Map      map[string]int32 `parquet:"name=map, type=MAP, convertedtype=MAP, keytype=BYTE_ARRAY, keyconvertedtype=UTF8, valuetype=INT32"`
-	List     []string         `parquet:"name=list, type=MAP, convertedtype=LIST, valuetype=BYTE_ARRAY, valueconvertedtype=UTF8"`
+	List     []string         `parquet:"name=list, type=LIST, convertedtype=LIST, valuetype=BYTE_ARRAY, valueconvertedtype=UTF8"`
 	Repeated []int32          `parquet:"name=repeated, type=INT32, repetitiontype=REPEATED"`
 }
 

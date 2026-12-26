@@ -2,9 +2,9 @@
 
 // Writes a parquet file to Azure Blob Storage and reads it back.
 //
-// Usage:
+// Usage (from the example/ directory):
 //
-//	AZURE_STORAGE_ACCOUNT=storage-account-name TEST_AZURE_CONTAINER=test-container-you-can-read-write go run -tags example ./example/azblob
+//	AZURE_STORAGE_ACCOUNT=storage-account-name TEST_AZURE_CONTAINER=test-container-you-can-read-write go run -tags example ./azblob
 //
 // Credentials come from the default Azure credential chain, such as an az login session.
 //

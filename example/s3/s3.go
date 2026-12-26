@@ -2,9 +2,9 @@
 
 // Writes a parquet file to S3 and reads it back.
 //
-// Usage:
+// Usage (from the example/ directory):
 //
-//	AWS_PROFILE=aws-profile-name AWS_REGION=us-east-1 TEST_S3_BUCKET=test-bucket-you-can-read-write go run -tags example ./example/s3
+//	AWS_PROFILE=aws-profile-name AWS_REGION=us-east-1 TEST_S3_BUCKET=test-bucket-you-can-read-write go run -tags example ./s3
 //
 // AWS_REGION must be the bucket's region; AWS_PROFILE and AWS_REGION can be omitted when the
 // default AWS configuration already supplies them.
