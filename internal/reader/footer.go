@@ -156,9 +156,43 @@ func validateRowCounts(footer *format.FileMetaData) error {
 		return perr.Errorf(perr.ErrInvalidFile, "file num_rows %d is negative", footer.NumRows)
 	}
 	for i, rowGroup := range footer.RowGroups {
-		if rowGroup != nil && rowGroup.NumRows < 0 {
+		if rowGroup == nil {
+			continue
+		}
+		if rowGroup.NumRows < 0 {
 			return perr.Errorf(perr.ErrInvalidFile, "row group %d num_rows %d is negative", i, rowGroup.NumRows)
 		}
+		for j, col := range rowGroup.Columns {
+			if col == nil || col.MetaData == nil {
+				continue
+			}
+			md := col.MetaData
+			if md.NumValues < 0 {
+				return perr.Errorf(perr.ErrInvalidFile, "row group %d column %d num_values %d is negative", i, j, md.NumValues)
+			}
+			if rowGroup.NumRows > 0 && md.NumValues == 0 {
+				return perr.Errorf(perr.ErrInvalidFile, "row group %d column %d num_values is 0 for %d rows", i, j, rowGroup.NumRows)
+			}
+			if err := validateChunkRangeOverflow(i, j, md); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateChunkRangeOverflow(rg, col int, md *format.ColumnMetaData) error {
+	size := md.GetTotalCompressedSize()
+	if size <= 0 {
+		return nil
+	}
+	// TotalCompressedSize covers both the dictionary and data pages, so measure from the earliest page offset.
+	start := md.GetDataPageOffset()
+	if md.IsSetDictionaryPageOffset() && md.GetDictionaryPageOffset() < start {
+		start = md.GetDictionaryPageOffset()
+	}
+	if start >= 0 && start > math.MaxInt64-size {
+		return perr.Errorf(perr.ErrInvalidFile, "row group %d column %d chunk range overflows int64: offset=%d size=%d", rg, col, start, size)
 	}
 	return nil
 }

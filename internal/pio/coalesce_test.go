@@ -695,3 +695,25 @@ func TestCoalescedReaderCachedEnd(t *testing.T) {
 		})
 	}
 }
+
+func TestCoalescedReaderOverflowRange(t *testing.T) {
+	data := makePattern(100)
+	base := newCountingReaderAt(data)
+	cr, err := NewCoalescedReader(base, int64(len(data)), CoalesceOptions{TailPrefetchSize: -1})
+	require.NoError(t, err)
+
+	r := ByteRange{Offset: 50, Length: math.MaxInt64}
+	require.NoError(t, cr.Prefetch(context.Background(), []ByteRange{r}))
+	require.Equal(t, int64(50), cr.UsedBytes())
+
+	callsBefore := base.calls.Load()
+	got := make([]byte, 50)
+	n, err := cr.ReadAtContext(context.Background(), got, 50)
+	require.NoError(t, err)
+	require.Equal(t, 50, n)
+	require.Equal(t, data[50:], got)
+	require.Equal(t, callsBefore, base.calls.Load())
+
+	cr.Release(r)
+	require.Zero(t, cr.UsedBytes())
+}

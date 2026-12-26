@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/apache/thrift/lib/go/thrift"
 
@@ -35,6 +36,9 @@ func NewSectionReader(ctx context.Context, r io.ReaderAt, off, n int64) (*Sectio
 	}
 	if n < 0 {
 		return nil, fmt.Errorf("negative section size %d", n)
+	}
+	if off > math.MaxInt64-n {
+		return nil, fmt.Errorf("section range overflows int64: offset=%d size=%d", off, n)
 	}
 	return &SectionReader{
 		ctx:   ctx,

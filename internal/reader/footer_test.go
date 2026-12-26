@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"testing"
 	"testing/iotest"
 
@@ -551,6 +552,136 @@ func TestDecodeFooterError(t *testing.T) {
 			} else {
 				require.NotErrorIs(t, err, perr.ErrInvalidFile)
 			}
+		})
+	}
+}
+
+func TestValidateRowCounts_ChunkChecks(t *testing.T) {
+	dictOverflowOff := int64(math.MaxInt64 - 10)
+	dictValidOff := int64(math.MaxInt64 - 20)
+	tests := map[string]struct {
+		footer  *format.FileMetaData
+		wantErr string
+	}{
+		"negative-column-num-values": {
+			footer: &format.FileMetaData{
+				NumRows: 2,
+				RowGroups: []*format.RowGroup{{
+					NumRows: 2,
+					Columns: []*format.ColumnChunk{{
+						MetaData: &format.ColumnMetaData{NumValues: -1, DataPageOffset: 4, TotalCompressedSize: 10},
+					}},
+				}},
+			},
+			wantErr: "row group 0 column 0 num_values -1 is negative",
+		},
+		"zero-num-values-nonempty-row-group": {
+			footer: &format.FileMetaData{
+				NumRows: 2,
+				RowGroups: []*format.RowGroup{{
+					NumRows: 2,
+					Columns: []*format.ColumnChunk{{
+						MetaData: &format.ColumnMetaData{NumValues: 0, DataPageOffset: 4, TotalCompressedSize: 10},
+					}},
+				}},
+			},
+			wantErr: "row group 0 column 0 num_values is 0 for 2 rows",
+		},
+		"zero-num-values-empty-row-group": {
+			footer: &format.FileMetaData{
+				NumRows: 0,
+				RowGroups: []*format.RowGroup{{
+					NumRows: 0,
+					Columns: []*format.ColumnChunk{{
+						MetaData: &format.ColumnMetaData{NumValues: 0, DataPageOffset: 4, TotalCompressedSize: 0},
+					}},
+				}},
+			},
+		},
+		"nil-row-group": {
+			footer: &format.FileMetaData{
+				NumRows:   0,
+				RowGroups: []*format.RowGroup{nil},
+			},
+		},
+		"data-page-range-overflow": {
+			footer: &format.FileMetaData{
+				NumRows: 1,
+				RowGroups: []*format.RowGroup{{
+					NumRows: 1,
+					Columns: []*format.ColumnChunk{{
+						MetaData: &format.ColumnMetaData{NumValues: 1, DataPageOffset: math.MaxInt64 - 5, TotalCompressedSize: 10},
+					}},
+				}},
+			},
+			wantErr: "chunk range overflows int64",
+		},
+		"dict-page-range-overflow": {
+			footer: &format.FileMetaData{
+				NumRows: 1,
+				RowGroups: []*format.RowGroup{{
+					NumRows: 1,
+					Columns: []*format.ColumnChunk{{
+						MetaData: &format.ColumnMetaData{NumValues: 1, DataPageOffset: math.MaxInt64 - 5, DictionaryPageOffset: &dictOverflowOff, TotalCompressedSize: 15},
+					}},
+				}},
+			},
+			wantErr: "chunk range overflows int64",
+		},
+		// TotalCompressedSize includes the dictionary page, so measuring from DictionaryPageOffset fits even when DataPageOffset + size would overflow.
+		"dict-page-valid-near-max": {
+			footer: &format.FileMetaData{
+				NumRows: 1,
+				RowGroups: []*format.RowGroup{{
+					NumRows: 1,
+					Columns: []*format.ColumnChunk{{
+						MetaData: &format.ColumnMetaData{NumValues: 1, DataPageOffset: math.MaxInt64 - 5, DictionaryPageOffset: &dictValidOff, TotalCompressedSize: 20},
+					}},
+				}},
+			},
+		},
+		"valid-chunk": {
+			footer: &format.FileMetaData{
+				NumRows: 1,
+				RowGroups: []*format.RowGroup{{
+					NumRows: 1,
+					Columns: []*format.ColumnChunk{{
+						MetaData: &format.ColumnMetaData{NumValues: 1, DataPageOffset: 4, TotalCompressedSize: 10},
+					}},
+				}},
+			},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := validateRowCounts(tc.footer)
+			if tc.wantErr != "" {
+				require.ErrorIs(t, err, perr.ErrInvalidFile)
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestInvalidChunkNumValuesRejectedAtOpen(t *testing.T) {
+	ctx := context.Background()
+	for name, numValues := range map[string]int64{"negative": -1, "zero": 0} {
+		t.Run(name, func(t *testing.T) {
+			// Two columns across multiple row groups: a zero or negative count in row group 0
+			// would otherwise advance only that column to row group 1 and misalign rows.
+			data := writeStoredPathParquet(t, func(f *format.FileMetaData) {
+				f.RowGroups[0].Columns[1].MetaData.NumValues = numValues
+			})
+
+			_, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), new(storedPathRow), WithNP(1))
+			require.ErrorIs(t, err, perr.ErrInvalidFile)
+			require.ErrorContains(t, err, "row group 0 column 1 num_values")
+
+			_, err = NewParquetColumnReader(ctx, bytes.NewReader(data), int64(len(data)), WithNP(1))
+			require.ErrorIs(t, err, perr.ErrInvalidFile)
+			require.ErrorContains(t, err, "row group 0 column 1 num_values")
 		})
 	}
 }

@@ -51,7 +51,7 @@ func (s cachedSpan) end() int64 {
 }
 
 func (s cachedSpan) overlaps(r ByteRange) bool {
-	return s.offset < r.Offset+r.Length && r.Offset < s.end()
+	return s.offset < r.end() && r.Offset < s.end()
 }
 
 // CoalescedReader caches a tail prefetch and coalesced ranges over an io.ReaderAt.
@@ -207,7 +207,7 @@ func (c *CoalescedReader) reserveSpans(planned, requested []ByteRange) []ByteRan
 
 	toFetch := make([]ByteRange, 0, len(planned))
 	for _, span := range planned {
-		end := span.Offset + span.Length
+		end := span.end()
 		// Advancing by each piece's length stays within end, so the offset cannot overflow.
 		for off := span.Offset; off < end; {
 			// Reserve only bytes not cached: jump over cached ones and stop where the next cached ones begin.
@@ -245,7 +245,7 @@ func (c *CoalescedReader) reserveSpans(planned, requested []ByteRange) []ByteRan
 
 // firstRequested returns the first byte at or after off that the sorted, disjoint ranges hold, or math.MaxInt64 if none does.
 func firstRequested(ranges []ByteRange, off int64) int64 {
-	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].Offset+ranges[i].Length > off })
+	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].end() > off })
 	if i == len(ranges) {
 		return math.MaxInt64
 	}

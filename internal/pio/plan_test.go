@@ -1,6 +1,7 @@
 package pio
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -81,6 +82,14 @@ func TestPlanSpans(t *testing.T) {
 			gap:      0,
 			maxSpan:  40,
 			want:     []ByteRange{{Offset: 0, Length: 100}, {Offset: 100, Length: 20}},
+		},
+		{
+			name:     "clamps a range whose offset plus length overflows int64",
+			ranges:   []ByteRange{{Offset: 50, Length: math.MaxInt64}},
+			fileSize: 200,
+			gap:      0,
+			maxSpan:  1000,
+			want:     []ByteRange{{Offset: 50, Length: 150}},
 		},
 	}
 

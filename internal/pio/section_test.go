@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,9 @@ func TestSectionReader(t *testing.T) {
 
 		_, err = NewSectionReader(context.Background(), r, 0, -1)
 		require.ErrorContains(t, err, "negative section size")
+
+		_, err = NewSectionReader(context.Background(), r, math.MaxInt64-5, 10)
+		require.ErrorContains(t, err, "overflows int64")
 	})
 
 	t.Run("bounded read and seek", func(t *testing.T) {

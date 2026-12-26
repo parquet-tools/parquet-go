@@ -208,7 +208,8 @@ func chunkRange(cb *ColumnBufferType, rg int64) (pio.ByteRange, bool) {
 		start = md.GetDictionaryPageOffset()
 	}
 	length := md.GetTotalCompressedSize()
-	return pio.ByteRange{Offset: start, Length: length}, start >= 0 && length > 0
+	// The overflow check is defense in depth for footers that bypass validateRowCounts.
+	return pio.ByteRange{Offset: start, Length: length}, start >= 0 && length > 0 && start <= math.MaxInt64-length
 }
 
 // finishChunk lets the cache drop cbt's chunk in row group rg once cbt has read all of its bytes.

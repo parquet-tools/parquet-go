@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sync"
 
 	"github.com/apache/thrift/lib/go/thrift"
@@ -206,11 +207,12 @@ func (cbt *ColumnBufferType) advanceRowGroup() error {
 		return perr.Errorf(perr.ErrSchemaMismatch, "[NextRowGroup] Column not found: %v", columnDisplayName(cbt.SchemaHandler, cbt.index))
 	}
 
-	columnChunks := rowGroups[cbt.RowGroupIndex-1].GetColumns()
+	rowGroup := rowGroups[cbt.RowGroupIndex-1]
+	columnChunks := rowGroup.GetColumns()
 	cbt.ChunkHeader = columnChunks[i]
 	cbt.ColumnOrdinal = int16(i)
 	if cbt.Reader != nil {
-		if err := cbt.Reader.configureOptionalPageDecryptor(cbt, rowGroups[cbt.RowGroupIndex-1], int16(i)); err != nil {
+		if err := cbt.Reader.configureOptionalPageDecryptor(cbt, rowGroup, int16(i)); err != nil {
 			return fmt.Errorf("configure page decryptor: %w", err)
 		}
 	}
@@ -237,6 +239,16 @@ func (cbt *ColumnBufferType) advanceRowGroup() error {
 	}
 	if chunkSize < 0 {
 		return perr.Errorf(perr.ErrInvalidFile, "column chunk compressed size is negative: %d", chunkSize)
+	}
+	// Defense in depth for callers that construct ColumnBufferType directly without validateRowCounts.
+	if meta.GetNumValues() < 0 {
+		return perr.Errorf(perr.ErrInvalidFile, "column chunk num_values is negative: %d", meta.GetNumValues())
+	}
+	if rowGroup.GetNumRows() > 0 && meta.GetNumValues() == 0 {
+		return perr.Errorf(perr.ErrInvalidFile, "column chunk num_values is 0 for %d rows", rowGroup.GetNumRows())
+	}
+	if offset > math.MaxInt64-chunkSize {
+		return perr.Errorf(perr.ErrInvalidFile, "column chunk range overflows int64: offset=%d size=%d", offset, chunkSize)
 	}
 	thriftTransport := thrift.NewStreamTransportR(&columnBufferReader{buffer: cbt, offset: offset, remaining: chunkSize, endsChunk: true})
 	thriftReader := thrift.NewTBufferedTransport(thriftTransport, 4096)

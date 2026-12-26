@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -606,11 +607,36 @@ func TestNewColumnBufferFirstRowGroupErrorNamesColumn(t *testing.T) {
 	}
 	sh, err := schema.NewSchemaHandlerFromStruct(new(row))
 	require.NoError(t, err)
-	footer := &format.FileMetaData{RowGroups: []*format.RowGroup{{Columns: []*format.ColumnChunk{{
-		MetaData: &format.ColumnMetaData{PathInSchema: []string{"b"}, TotalCompressedSize: -1},
-	}}}}}
-	_, err = NewColumnBuffer(newMockColumnBufferFileReader(nil), 0, footer, sh, sh.Columns()[0], nil)
-	require.EqualError(t, err, "column b: advance to first row group: column chunk compressed size is negative: -1")
+	testCases := map[string]struct {
+		numRows int64
+		md      *format.ColumnMetaData
+		wantErr string
+	}{
+		"negative-compressed-size": {
+			md:      &format.ColumnMetaData{PathInSchema: []string{"b"}, TotalCompressedSize: -1},
+			wantErr: "column b: advance to first row group: column chunk compressed size is negative: -1",
+		},
+		"negative-num-values": {
+			md:      &format.ColumnMetaData{PathInSchema: []string{"b"}, NumValues: -1, TotalCompressedSize: 10},
+			wantErr: "column b: advance to first row group: column chunk num_values is negative: -1",
+		},
+		"zero-num-values-nonempty-row-group": {
+			numRows: 2,
+			md:      &format.ColumnMetaData{PathInSchema: []string{"b"}, NumValues: 0, TotalCompressedSize: 10},
+			wantErr: "column b: advance to first row group: column chunk num_values is 0 for 2 rows",
+		},
+		"range-overflow": {
+			md:      &format.ColumnMetaData{PathInSchema: []string{"b"}, NumValues: 1, DataPageOffset: math.MaxInt64 - 5, TotalCompressedSize: 10},
+			wantErr: "column b: advance to first row group: column chunk range overflows int64",
+		},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			footer := &format.FileMetaData{RowGroups: []*format.RowGroup{{NumRows: tc.numRows, Columns: []*format.ColumnChunk{{MetaData: tc.md}}}}}
+			_, err := NewColumnBuffer(newMockColumnBufferFileReader(nil), 0, footer, sh, sh.Columns()[0], nil)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }
 
 type storedPathRow struct {
