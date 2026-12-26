@@ -573,7 +573,7 @@ A value whose Go type is defined from `int32` or `int64`, such as `type cents in
 | Column | Named value comes back as |
 | --- | --- |
 | `DECIMAL`, `DATE`, `TIME`, `TIMESTAMP`, narrow or unsigned integer | The converted rendering, such as `json.Number("2.56")` |
-| Unannotated, legacy `DATE` with no logical type, `INT_32`, `INT_64`, signed 32- or 64-bit `INTEGER` | The value itself, so its `MarshalJSON` or `MarshalText` still applies |
+| Unannotated, `DATE` outside years 0000–9999, `INT_32`, `INT_64`, signed 32- or 64-bit `INTEGER` | The value itself, so its `MarshalJSON` or `MarshalText` still applies |
 
 Raw mode returns the value itself for every integer column, and reports one outside a narrow annotation's range.
 
@@ -650,7 +650,7 @@ Numbers are checked against the column rather than cast through it, in both mode
 
 The rule holds however the value arrives. CSV and JSON writers use the same scanner for integer columns.
 
-`JSONWriter` takes the JSON form the column is written in, and reports the ones it is not. A column holding a number takes a JSON number: `{"n": "7"}` for an `INT64` is refused rather than parsed as text, as are the unsigned and signed integer annotations. `BOOLEAN` takes `true` or `false`. `FLOAT` and `DOUBLE` additionally take the non-finite values in quotes, since JSON has no number for them: the reader emits `"NaN"`, `"Infinity"` and `"-Infinity"`, and any other spelling `strconv.ParseFloat` reads as non-finite, such as `"Inf"`, is taken as well. The annotations whose JSON form genuinely is a string are unaffected, because a string is what the reader produces for them and so what has to write back: `TIME`, `TIMESTAMP`, `INTERVAL`, `UUID`, `FLOAT16`, `DECIMAL`, the text and byte-backed columns, and `DATE` under its logical annotation. A column carrying only the legacy converted `DATE` reads back as its day count, a number, and takes either form. Errors name the column's physical type and the form supplied. Raw mode keeps its own grammar, described under [Value Modes](#value-modes).
+`JSONWriter` takes the JSON form the column is written in, and reports the ones it is not. A column holding a number takes a JSON number: `{"n": "7"}` for an `INT64` is refused rather than parsed as text, as are the unsigned and signed integer annotations. `BOOLEAN` takes `true` or `false`. `FLOAT` and `DOUBLE` additionally take the non-finite values in quotes, since JSON has no number for them: the reader emits `"NaN"`, `"Infinity"` and `"-Infinity"`, and any other spelling `strconv.ParseFloat` reads as non-finite, such as `"Inf"`, is taken as well. The annotations whose JSON form genuinely is a string are unaffected, because a string is what the reader produces for them and so what has to write back: `TIME`, `TIMESTAMP`, `INTERVAL`, `UUID`, `FLOAT16`, `DECIMAL`, the text and byte-backed columns, and `DATE` under either spelling. For `DATE` under either spelling, years outside 0000–9999 render as the numeric day count instead of an ISO date string, and the writer accepts that number back. Errors name the column's physical type and the form supplied. Raw mode keeps its own grammar, described under [Value Modes](#value-modes).
 
 `JSONWriter` matches each property to the field whose file name it spells exactly, including inside a struct MAP key:
 

@@ -1596,7 +1596,7 @@ func TestConvertToJSONType_ConvertedTypes_Comprehensive(t *testing.T) {
 			value:    int32(18628), // Days since epoch
 			pT:       format.TypePtr(format.Type_INT32),
 			cT:       format.ConvertedTypePtr(format.ConvertedType_DATE),
-			expected: int32(18628),
+			expected: "2021-01-01",
 		},
 		// TIME_MILLIS conversion
 		{
@@ -2167,12 +2167,12 @@ func TestPhysicalRoundTrip(t *testing.T) {
 		{
 			name:   "DATE converted",
 			se:     roundTripSE(format.Type_INT32, format.ConvertedTypePtr(format.ConvertedType_DATE), nil, 0),
-			values: []any{int32(0), int32(-1), int32(19723), int32(-719162)},
+			values: []any{int32(0), int32(-1), int32(19723), int32(-719528), int32(-719529), int32(2932896), int32(2932897), int32(math.MinInt32), int32(math.MaxInt32)},
 		},
 		{
 			name:   "DATE logical",
 			se:     roundTripSE(format.Type_INT32, nil, dateLT, 0),
-			values: []any{int32(0), int32(-1), int32(19723)},
+			values: []any{int32(0), int32(-1), int32(19723), int32(-719528), int32(-719529), int32(2932896), int32(2932897), int32(math.MinInt32), int32(math.MaxInt32)},
 		},
 		{
 			name:   "TIME_MILLIS converted",
