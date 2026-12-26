@@ -16,8 +16,12 @@ func StrIntToBinary(num, order string, length int, signed bool) []byte {
 func IntegerBytes(bigNum *big.Int, order string, length int, signed bool) []byte {
 	if !signed {
 		res := bigNum.Bytes()
-		if len(res) < length {
-			res = append(make([]byte, length-len(res)), res...)
+		minLen := length
+		if minLen <= 0 {
+			minLen = 1
+		}
+		if len(res) < minLen {
+			res = append(make([]byte, minLen-len(res)), res...)
 		}
 		if length > 0 {
 			res = res[len(res)-length:]
