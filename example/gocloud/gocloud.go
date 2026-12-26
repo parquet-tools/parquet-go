@@ -2,12 +2,12 @@
 
 // Writes a parquet file to a Go CDK blob bucket and reads it back.
 //
-// Usage, with an in-memory bucket and then with real storage through each provider's default credentials:
+// Usage, from the example/ directory, with an in-memory bucket and then with real storage through each provider's default credentials:
 //
-//	go run -tags example ./example/gocloud
-//	AWS_PROFILE=aws-profile-name TEST_GOCLOUD_URL="s3://test-bucket-you-can-read-write?region=us-east-1" go run -tags example ./example/gocloud
-//	TEST_GOCLOUD_URL=gs://test-bucket-you-can-read-write go run -tags example ./example/gocloud
-//	AZURE_STORAGE_ACCOUNT=storage-account-name TEST_GOCLOUD_URL=azblob://test-container-you-can-read-write go run -tags example ./example/gocloud
+//	go run -tags example ./gocloud
+//	AWS_PROFILE=aws-profile-name TEST_GOCLOUD_URL="s3://test-bucket-you-can-read-write?region=us-east-1" go run -tags example ./gocloud
+//	TEST_GOCLOUD_URL=gs://test-bucket-you-can-read-write go run -tags example ./gocloud
+//	AZURE_STORAGE_ACCOUNT=storage-account-name TEST_GOCLOUD_URL=azblob://test-container-you-can-read-write go run -tags example ./gocloud
 //
 // Every run overwrites parquet-go-example/gocloud.parquet in the bucket, so use a bucket kept for testing.
 package main

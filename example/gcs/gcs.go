@@ -2,9 +2,9 @@
 
 // Writes a parquet file to Google Cloud Storage and reads it back.
 //
-// Usage:
+// Usage (from the example/ directory):
 //
-//	TEST_GCS_BUCKET=test-bucket-you-can-read-write go run -tags example ./example/gcs
+//	TEST_GCS_BUCKET=test-bucket-you-can-read-write go run -tags example ./gcs
 //
 // Credentials come from application default credentials; GOOGLE_CLOUD_PROJECT is optional.
 //
