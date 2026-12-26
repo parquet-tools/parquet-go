@@ -44,9 +44,12 @@ func (s *unmarshalState) getSliceRecord(po reflect.Value) *SliceRecord {
 	return sliceRec
 }
 
-func (s *unmarshalState) handleSlice(po reflect.Value, tc *tableContext, index int, rl, dl int32, val any, isList bool) (reflect.Value, int, bool, error) {
+func (s *unmarshalState) handleSlice(po reflect.Value, tc *tableContext, index int, rl, dl int32, val any, isList, inSlice bool) (reflect.Value, int, bool, error) {
 	poType := po.Type()
 	if poType.Elem().Kind() == reflect.Uint8 && !isList {
+		if tc.repeated(index) && !inSlice {
+			return po, index, false, fmt.Errorf("[]byte is one value, but a REPEATED field takes a slice of values")
+		}
 		done, err := setByteSliceValue(po, val)
 		return po, index, done, err
 	}
@@ -328,8 +331,9 @@ func (s *unmarshalState) processValue(root reflect.Value, tc *tableContext, rl, 
 			// A legacy LIST reads as a struct, so a slice under its annotation is a REPEATED field's own. A REPEATED
 			// LIST has two slices at one node: its own repetition, then its LIST.
 			isList := tc.lists[index] && (sliceAt == index || !tc.repeated(index))
+			inSlice := sliceAt == index
 			sliceAt = index
-			po, index, done, err = s.handleSlice(po, tc, index, rl, dl, val, isList)
+			po, index, done, err = s.handleSlice(po, tc, index, rl, dl, val, isList, inSlice)
 		case reflect.Map:
 			po, index, done, err = s.handleMap(po, tc, index, rl, dl)
 		case reflect.Pointer:

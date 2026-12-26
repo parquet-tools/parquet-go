@@ -674,6 +674,38 @@ func TestNewSchemaHandlerFromStruct_ByteArraySlice(t *testing.T) {
 	require.Equal(t, 2, len(sh.SchemaElements))
 	require.Equal(t, int32(0), sh.SchemaElements[1].GetNumChildren())
 	require.Equal(t, format.Type_BYTE_ARRAY, *sh.SchemaElements[1].Type)
+
+	for name, obj := range map[string]any{
+		"int32-slice": new(struct {
+			V []int32 `parquet:"name=v, type=BYTE_ARRAY"`
+		}),
+		"ptr-int32-slice": new(struct {
+			V *[]int32 `parquet:"name=v, type=BYTE_ARRAY"`
+		}),
+		"double-ptr-int32-slice": new(struct {
+			V **[]int32 `parquet:"name=v, type=BYTE_ARRAY"`
+		}),
+		"flba-int32-slice": new(struct {
+			V []int32 `parquet:"name=v, type=FIXED_LEN_BYTE_ARRAY, length=4"`
+		}),
+		"int96-int32-slice": new(struct {
+			V []int32 `parquet:"name=v, type=INT96"`
+		}),
+		"nested-byte-slices": new(struct {
+			V [][]byte `parquet:"name=v, type=BYTE_ARRAY"`
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewSchemaHandlerFromStruct(obj)
+			require.ErrorContains(t, err, "does not accept")
+		})
+	}
+
+	// Missing or invalid type on a double-pointer slice reports the tag error first.
+	_, err = NewSchemaHandlerFromStruct(new(struct {
+		V **[]int32 `parquet:"name=v"`
+	}))
+	require.ErrorContains(t, err, "create schema from tag map")
 }
 
 // repeatedSelfPointer is a REPEATED element type that unwrapping never gets past.
