@@ -178,6 +178,13 @@ func fieldByIndex(v reflect.Value, index []int, alloc bool) (reflect.Value, erro
 	return v, nil
 }
 
+// promotedField reads the field at index without allocating nil embedded pointers, returning an invalid Value if one is nil.
+func promotedField(v reflect.Value, index []int) reflect.Value {
+	// alloc is false, so fieldByIndex never fails.
+	fv, _ := fieldByIndex(v, index, false)
+	return fv
+}
+
 // storesUnsignedBits reports whether the unsigned annotation spans the physical integer.
 func storesUnsignedBits(se *format.SchemaElement) bool {
 	width := annotation.UnsignedWidth(se.ConvertedType, se.LogicalType)

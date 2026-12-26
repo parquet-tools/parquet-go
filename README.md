@@ -309,6 +309,8 @@ A struct field is a group, and it keeps the `convertedtype` or `logicaltype` its
 - An annotation that does not fit a group, such as `convertedtype=UTF8`, fails the schema. A reader drops it.
 - Struct annotations used to be dropped, so such a struct wrote a plain group.
 
+An untagged embedded struct (or pointer to one) promotes its exported tagged fields into the enclosing struct's schema (not into a VARIANT struct). Promotion follows Go's visibility and shadowing rules: shadowed, ambiguous, and unexported promoted fields are omitted, while a tagged embedded struct stays a nested group. `NewSchemaHandlerFromStruct` used to ignore untagged embedded structs.
+
 ### JSON Schema
 
 ```go
@@ -337,6 +339,8 @@ A `Writer[any]` created without a schema takes one from `SetSchemaFromJSON` befo
 On a `Reader[any]`, `SetSchemaFromJSON` makes later rows an anonymous struct type inferred from the new schema, even when that schema matches every field of a named struct. To keep receiving a named type, read with `Reader[T]` for that struct; its rows stay `T` across schema replacements.
 
 A `Reader[T]` given a schema also fills fields promoted from embedded structs. It allocates a nil embedded pointer when a row has a value for a field promoted through it, and otherwise leaves it nil. It cannot allocate a pointer to an unexported struct type, so a row that needs one fails the read.
+
+Writers take promoted fields too, with a struct schema or an explicit one. A nil embedded pointer writes its fields as null, so a REQUIRED field promoted through one fails the write.
 
 ### CSV Metadata
 

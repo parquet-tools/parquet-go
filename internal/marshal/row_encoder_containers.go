@@ -18,13 +18,18 @@ func (re *RowEncoder) encodeStruct(cn *compiledNode, val reflect.Value, dl, rl i
 	}
 	for i := range plan.fields {
 		f := &plan.fields[i]
-		if f.fieldIdx < 0 {
-			if err := re.appendNil(f.node, dl, rl); err != nil {
+		var fv reflect.Value
+		if f.fieldIdx >= 0 {
+			fv = val.Field(f.fieldIdx)
+		} else if len(f.fieldIndex) > 0 {
+			fv = promotedField(val, f.fieldIndex)
+		}
+		if !fv.IsValid() {
+			if err := re.appendNull(f.node, dl, rl); err != nil {
 				return err
 			}
 			continue
 		}
-		fv := val.Field(f.fieldIdx)
 		if err := re.encodeStructField(f, fv, dl, rl, guard); err != nil {
 			return err
 		}
@@ -85,9 +90,6 @@ func (re *RowEncoder) encodeFastPtrField(f *structFieldPlan, fv reflect.Value, d
 }
 
 func (re *RowEncoder) encodeMapStruct(cn *compiledNode, val reflect.Value, dl, rl int32, guard *cycle.Guard) error {
-	if val.Len() == 0 {
-		return re.appendNil(cn, dl, rl)
-	}
 	keyType := val.Type().Key()
 	if keyType.Kind() != reflect.String {
 		return fmt.Errorf("expected string-keyed map for %s, got %s", cn.exPath, val.Type())
@@ -100,7 +102,7 @@ func (re *RowEncoder) encodeMapStruct(cn *compiledNode, val reflect.Value, dl, r
 		}
 		mv := val.MapIndex(kv)
 		if !mv.IsValid() {
-			if err := re.appendNil(child, dl, rl); err != nil {
+			if err := re.appendNull(child, dl, rl); err != nil {
 				// A REQUIRED field may be missing because its key names no field.
 				if keyErr := re.unknownMapKey(cn, val); keyErr != nil {
 					return keyErr

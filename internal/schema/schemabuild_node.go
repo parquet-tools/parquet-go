@@ -108,18 +108,54 @@ func createVariantSchema(item *Item, stack *[]*Item, schemaElements *[]*format.S
 	return nil
 }
 
-func (b builder) createStructSchema(item *Item, stack *[]*Item, schemaElements *[]*format.SchemaElement, infos *[]*Tag) error {
-	var fields []*Item
-	for i := range item.GoType.NumField() {
-		f := item.GoType.Field(i)
-		tagStr := f.Tag.Get("parquet")
+// TaggedStructFields returns the parquet-tagged fields of struct t, including exported fields promoted from untagged embedded structs.
+func TaggedStructFields(t reflect.Type) []reflect.StructField {
+	if t.Kind() != reflect.Struct {
+		return nil
+	}
+	var out []reflect.StructField
+	collectTaggedStructFields(t, t, nil, nil, &out)
+	return out
+}
 
-		// ignore item without parquet tag
-		if len(tagStr) <= 0 {
+func collectTaggedStructFields(root, cur reflect.Type, index []int, ancestors []reflect.Type, out *[]reflect.StructField) {
+	ancestors = append(ancestors, cur)
+	for i := range cur.NumField() {
+		f := cur.Field(i)
+		fieldIndex := append(index[:len(index):len(index)], i)
+		if tagStr := f.Tag.Get("parquet"); tagStr != "" {
+			// Promoted fields follow Go's visibility and shadowing rules, matching FieldByName.
+			if len(fieldIndex) > 1 {
+				if !f.IsExported() {
+					continue
+				}
+				tf, ok := root.FieldByName(f.Name)
+				if !ok || !slices.Equal(tf.Index, fieldIndex) {
+					continue
+				}
+				f = tf
+			}
+			*out = append(*out, f)
 			continue
 		}
+		if !f.Anonymous {
+			continue
+		}
+		emb := f.Type
+		if emb.Kind() == reflect.Pointer {
+			emb = emb.Elem()
+		}
+		if emb.Kind() != reflect.Struct || slices.Contains(ancestors, emb) {
+			continue
+		}
+		collectTaggedStructFields(root, emb, fieldIndex, ancestors, out)
+	}
+}
 
-		newItem, err := fieldItem(f, tagStr)
+func (b builder) createStructSchema(item *Item, stack *[]*Item, schemaElements *[]*format.SchemaElement, infos *[]*Tag) error {
+	var fields []*Item
+	for _, f := range TaggedStructFields(item.GoType) {
+		newItem, err := fieldItem(f, f.Tag.Get("parquet"))
 		if err != nil {
 			return err
 		}

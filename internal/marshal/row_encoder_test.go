@@ -1070,3 +1070,108 @@ func TestRowEncoderLogicalTypeOnlyCollections(t *testing.T) {
 		}
 	})
 }
+
+func TestRowEncoderEmbeddedStruct(t *testing.T) {
+	type Base struct {
+		ID  int32  `parquet:"name=id, type=INT32"`
+		Tag *int32 `parquet:"name=tag, type=INT32"`
+	}
+	type PtrOpt struct {
+		Opt *string `parquet:"name=opt, type=BYTE_ARRAY, convertedtype=UTF8"`
+	}
+	type PtrReq struct {
+		Req int32 `parquet:"name=req, type=INT32"`
+	}
+	type Row struct {
+		Base
+		*PtrOpt
+		Name string `parquet:"name=name, type=BYTE_ARRAY, convertedtype=UTF8"`
+	}
+
+	tag, opt := int32(7), "hi"
+	rows := []any{
+		Row{Base: Base{ID: 1, Tag: &tag}, PtrOpt: &PtrOpt{Opt: &opt}, Name: "a"},
+		Row{Base: Base{ID: 2}, PtrOpt: nil, Name: "b"},
+	}
+
+	t.Run("struct-schema", func(t *testing.T) {
+		sh, err := schema.NewSchemaHandlerFromStruct(new(Row))
+		require.NoError(t, err)
+		tables, err := encodeRows(rows, sh)
+		require.NoError(t, err)
+		var got []Row
+		require.NoError(t, Unmarshal(tables, 0, 2, &got, sh))
+		require.Equal(t, []Row{rows[0].(Row), rows[1].(Row)}, got)
+	})
+
+	t.Run("explicit-schema", func(t *testing.T) {
+		js := `{"Tag":"name=root","Fields":[
+			{"Tag":"name=id, inname=ID, type=INT32"},
+			{"Tag":"name=tag, inname=Tag, type=INT32, repetitiontype=OPTIONAL"},
+			{"Tag":"name=opt, inname=Opt, type=BYTE_ARRAY, convertedtype=UTF8, repetitiontype=OPTIONAL"},
+			{"Tag":"name=name, inname=Name, type=BYTE_ARRAY, convertedtype=UTF8"}
+		]}`
+		sh, err := schema.NewSchemaHandlerFromJSON(js)
+		require.NoError(t, err)
+		tables, err := encodeRows(rows, sh)
+		require.NoError(t, err)
+		var got []Row
+		require.NoError(t, Unmarshal(tables, 0, 2, &got, sh))
+		require.Equal(t, []Row{rows[0].(Row), rows[1].(Row)}, got)
+	})
+
+	t.Run("nil-embedded-pointer-required-field", func(t *testing.T) {
+		type BadRow struct {
+			*PtrReq
+		}
+		sh, err := schema.NewSchemaHandlerFromStruct(new(BadRow))
+		require.NoError(t, err)
+		_, err = encodeRows([]any{BadRow{}}, sh)
+		require.ErrorContains(t, err, "nil value encountered for REQUIRED field")
+	})
+
+	t.Run("nil-embedded-pointer-required-group-optional-children", func(t *testing.T) {
+		type OptGroup struct {
+			Opt *int32 `parquet:"name=opt, type=INT32"`
+		}
+		type PtrReqGroup struct {
+			Grp OptGroup `parquet:"name=grp"`
+		}
+		type BadRow struct {
+			*PtrReqGroup
+		}
+		sh, err := schema.NewSchemaHandlerFromStruct(new(BadRow))
+		require.NoError(t, err)
+		for name, bad := range map[string]any{
+			"nil-embedded-pointer": BadRow{},
+			"missing-struct-field": struct{}{},
+			"empty-map-row":        map[string]any{},
+			"nil-map-value":        map[string]any{"Grp": nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, err = encodeRows([]any{bad}, sh)
+				require.ErrorContains(t, err, "column [grp]: nil value encountered for REQUIRED field")
+			})
+		}
+		// A map row that omits a REQUIRED group while carrying another key also fails.
+		type BadRowWithOther struct {
+			*PtrReqGroup
+			Other *int32 `parquet:"name=other, type=INT32"`
+		}
+		shOther, err := schema.NewSchemaHandlerFromStruct(new(BadRowWithOther))
+		require.NoError(t, err)
+		_, err = encodeRows([]any{map[string]any{"Other": int32(1)}}, shOther)
+		require.ErrorContains(t, err, "column [grp]: nil value encountered for REQUIRED field")
+
+		for name, okRow := range map[string]any{
+			"present-struct": BadRow{PtrReqGroup: &PtrReqGroup{}},
+			"present-map":    map[string]any{"Grp": map[string]any{}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				tables, err := encodeRows([]any{okRow}, sh)
+				require.NoError(t, err)
+				require.Equal(t, []any{nil}, tables[0].Values)
+			})
+		}
+	})
+}
