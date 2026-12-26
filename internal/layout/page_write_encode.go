@@ -22,23 +22,17 @@ func (page *Page) EncodingValues(valuesBuf []any) ([]byte, error) {
 	}
 	switch encodingMethod {
 	case format.Encoding_RLE:
-		// RLE: BOOLEAN, INT32, INT64 only
+		// RLE bit width is fixed by physical type; Info.Length applies only to FIXED_LEN_BYTE_ARRAY.
+		var bitWidth int32
 		switch *page.Schema.Type {
-		case format.Type_BOOLEAN, format.Type_INT32, format.Type_INT64:
-			// valid
+		case format.Type_BOOLEAN:
+			bitWidth = 1
+		case format.Type_INT32:
+			bitWidth = 32
+		case format.Type_INT64:
+			bitWidth = 64
 		default:
 			return nil, fmt.Errorf("RLE encoding is not supported for %v", *page.Schema.Type)
-		}
-		bitWidth := page.Info.Length
-		if bitWidth == 0 {
-			switch *page.Schema.Type {
-			case format.Type_BOOLEAN:
-				bitWidth = 1
-			case format.Type_INT32:
-				bitWidth = 32
-			case format.Type_INT64:
-				bitWidth = 64
-			}
 		}
 		return encoding.WriteRLEBitPackedHybrid(valuesBuf, bitWidth, *page.Schema.Type)
 	case format.Encoding_DELTA_BINARY_PACKED:
