@@ -164,10 +164,13 @@ func (re *RowEncoder) appendLeaf(leafIdx int, val any, dl, rl int32, valBytes in
 	re.bufferedBytes += valBytes + levelPairOverhead
 }
 
-// appendNull writes a nil value, which an element of a REPEATED field cannot be.
+// appendNull writes a nil value, which a REQUIRED node or an element of a REPEATED field cannot be.
 func (re *RowEncoder) appendNull(cn *compiledNode, dl, rl int32) error {
 	if cn.isRepeated && dl >= cn.maxDL {
 		return fmt.Errorf("column [%s]: nil element encountered for REPEATED field", cn.exPath)
+	}
+	if cn.isRequired && dl == cn.maxDL {
+		return fmt.Errorf("column [%s]: nil value encountered for REQUIRED field", cn.exPath)
 	}
 	return re.appendNil(cn, dl, rl)
 }

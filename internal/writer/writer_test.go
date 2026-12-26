@@ -1312,3 +1312,45 @@ func TestRenameSchemaKeepsDelimiterNames(t *testing.T) {
 		})
 	}
 }
+
+func TestWriterVariantStructWithEmbeddedTaggedFieldsRoundTrip(t *testing.T) {
+	type VariantBase struct {
+		Metadata   []byte `parquet:"name=metadata, type=BYTE_ARRAY"`
+		Value      []byte `parquet:"name=value, type=BYTE_ARRAY"`
+		TypedValue *int32 `parquet:"name=typed_value, type=INT32"`
+	}
+	type EmbeddedVariant struct {
+		VariantBase
+	}
+	type row struct {
+		V EmbeddedVariant `parquet:"name=v, type=VARIANT"`
+	}
+	type readRow struct {
+		V any `parquet:"name=v, type=VARIANT"`
+	}
+
+	tv := int32(7)
+	ctx := t.Context()
+	var buf bytes.Buffer
+	pw, err := NewParquetWriter(ctx, &buf, new(row), WithNP(1))
+	require.NoError(t, err)
+	require.NoError(t, pw.Write(ctx, row{V: EmbeddedVariant{VariantBase: VariantBase{
+		Metadata:   []byte("m"),
+		Value:      []byte("v"),
+		TypedValue: &tv,
+	}}}))
+	require.NoError(t, pw.WriteStop(ctx))
+
+	pr, err := reader.NewParquetReader(ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()), new(readRow), reader.WithNP(1))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
+	rows := make([]readRow, 1)
+	require.NoError(t, pr.Read(ctx, &rows))
+	require.Equal(t, map[string]any{
+		"VariantBase": map[string]any{
+			"Metadata":   "bQ==",
+			"Value":      "dg==",
+			"TypedValue": int32(7),
+		},
+	}, rows[0].V)
+}

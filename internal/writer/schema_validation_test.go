@@ -444,6 +444,24 @@ func TestValidateOptionalFields(t *testing.T) {
 		"nested-in-map-value": {new(struct {
 			M map[string]inner `parquet:"name=m, type=MAP, keytype=BYTE_ARRAY, keyconvertedtype=UTF8"`
 		}), "field [m.v]: OPTIONAL requires a pointer"},
+		"embedded": {new(struct {
+			inner
+		}), "field [v]: OPTIONAL requires a pointer"},
+		"embedded-pointer": {new(struct {
+			*inner
+		}), "field [v]: OPTIONAL requires a pointer"},
+		"embedded-in-variant": {new(struct {
+			V struct{ inner } `parquet:"name=v, type=VARIANT"`
+		}), ""},
+		"embedded-in-variant-list": {new(struct {
+			V []struct{ inner } `parquet:"name=v, type=LIST, valuetype=VARIANT"`
+		}), ""},
+		"direct-in-variant": {new(struct {
+			V struct {
+				Metadata []byte `parquet:"name=metadata, type=BYTE_ARRAY"`
+				Value    []byte `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`
+			} `parquet:"name=v, type=VARIANT"`
+		}), "field [v.value]: OPTIONAL requires a pointer"},
 		"pointers": {new(struct {
 			S  *string           `parquet:"name=s, type=BYTE_ARRAY, convertedtype=UTF8, repetitiontype=OPTIONAL"`
 			B  *[]byte           `parquet:"name=b, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`

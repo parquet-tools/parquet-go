@@ -61,9 +61,10 @@ const (
 )
 
 type structFieldPlan struct {
-	fieldIdx int
-	node     *compiledNode
-	fast     fastFieldKind
+	fieldIdx   int
+	fieldIndex []int
+	node       *compiledNode
+	fast       fastFieldKind
 }
 
 type structPlan struct {
@@ -220,8 +221,12 @@ func buildStructPlan(cn *compiledNode, typ reflect.Type) *structPlan {
 	fields := make([]structFieldPlan, 0, len(cn.children))
 	for _, child := range cn.childrenList {
 		field := structFieldPlan{fieldIdx: -1, node: child}
-		if tf, ok := typ.FieldByName(child.inName); ok && tf.IsExported() && len(tf.Index) == 1 {
-			field.fieldIdx = tf.Index[0]
+		if tf, ok := typ.FieldByName(child.inName); ok && tf.IsExported() {
+			if len(tf.Index) == 1 {
+				field.fieldIdx = tf.Index[0]
+			} else {
+				field.fieldIndex = tf.Index
+			}
 			field.fast = classifyFastField(child, tf.Type)
 		}
 		fields = append(fields, field)
