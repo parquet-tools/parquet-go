@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 
 	"github.com/parquet-tools/parquet/format"
@@ -15,12 +16,21 @@ func convertToBool(src any) (any, error) {
 	return rv.Bool(), nil
 }
 
+// OverflowsFloat32 reports whether a finite float64 rounds to infinity as a float32.
+func OverflowsFloat32(n float64) bool {
+	return !math.IsInf(n, 0) && math.IsInf(float64(float32(n)), 0)
+}
+
 func convertToFloat32(src any) (any, error) {
 	rv := reflect.ValueOf(src)
 	if !rv.IsValid() || (rv.Kind() != reflect.Float32 && rv.Kind() != reflect.Float64) {
 		return nil, fmt.Errorf("convert %T to float32", src)
 	}
-	return float32(rv.Float()), nil
+	f := rv.Float()
+	if OverflowsFloat32(f) {
+		return nil, fmt.Errorf("value %v overflows float32", src)
+	}
+	return float32(f), nil
 }
 
 func convertToFloat64(src any) (any, error) {

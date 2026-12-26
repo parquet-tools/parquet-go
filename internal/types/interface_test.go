@@ -1,6 +1,7 @@
 package types
 
 import (
+	"math"
 	"reflect"
 	"testing"
 
@@ -241,6 +242,36 @@ func TestInterfaceToParquetType(t *testing.T) {
 			pT:       format.TypePtr(format.Type_BYTE_ARRAY),
 			expected: []byte("hello"),
 		},
+		{
+			name:   "float64_overflow_to_float32",
+			value:  1e300,
+			pT:     format.TypePtr(format.Type_FLOAT),
+			errMsg: "overflows float32",
+		},
+		{
+			name:   "float64_neg_overflow_to_float32",
+			value:  -1e300,
+			pT:     format.TypePtr(format.Type_FLOAT),
+			errMsg: "overflows float32",
+		},
+		{
+			name:     "float64_inf_to_float32",
+			value:    math.Inf(1),
+			pT:       format.TypePtr(format.Type_FLOAT),
+			expected: float32(math.Inf(1)),
+		},
+		{
+			name:     "float64_neg_inf_to_float32",
+			value:    math.Inf(-1),
+			pT:       format.TypePtr(format.Type_FLOAT),
+			expected: float32(math.Inf(-1)),
+		},
+		{
+			name:     "float64_rounds_to_max_float32",
+			value:    math.Nextafter(math.MaxFloat32, math.Inf(1)),
+			pT:       format.TypePtr(format.Type_FLOAT),
+			expected: float32(math.MaxFloat32),
+		},
 	}
 
 	for _, tt := range tests {
@@ -260,6 +291,14 @@ func TestInterfaceToParquetType(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("float64_nan_to_float32", func(t *testing.T) {
+		result, err := InterfaceToParquetType(math.NaN(), format.TypePtr(format.Type_FLOAT))
+		require.NoError(t, err)
+		f32, ok := result.(float32)
+		require.True(t, ok)
+		require.True(t, math.IsNaN(float64(f32)))
+	})
 }
 
 // TestInterfaceToParquetType_NamedByteSlice pins that a named []byte writes like a []byte.
