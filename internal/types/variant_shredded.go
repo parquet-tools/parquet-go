@@ -152,35 +152,6 @@ func describeShreddedType(se *format.SchemaElement, lt *format.LogicalType) stri
 	return physical
 }
 
-// Value returns the VARIANT for one physical value: a Go value the encoder maps to it, or the encoded primitive itself.
-func (p ShreddedPrimitive) Value(val any) (any, error) {
-	if val == nil {
-		return nil, nil
-	}
-	switch p.primitive {
-	case variantPrimitiveInt8, variantPrimitiveInt16:
-		v, err := p.narrowInt(val)
-		if err != nil {
-			return nil, err
-		}
-		if p.primitive == variantPrimitiveInt8 {
-			return int8(v), nil
-		}
-		return int16(v), nil
-	case variantPrimitiveBinary:
-		return physicalBytes(val, -1)
-	case variantPrimitiveDate, variantPrimitiveDecimal4, variantPrimitiveDecimal8, variantPrimitiveDecimal16,
-		variantPrimitiveTimeNTZ, variantPrimitiveTimestampMicro, variantPrimitiveTimestampNTZMicro,
-		variantPrimitiveTimestampNano, variantPrimitiveTimestampNTZNano, variantPrimitiveUUID:
-		b, err := p.Encode(val)
-		if err != nil {
-			return nil, err
-		}
-		return Variant{Value: b}, nil
-	}
-	return val, nil
-}
-
 // Encode turns one physical value into encoded VARIANT value bytes, returning nil for nil.
 func (p ShreddedPrimitive) Encode(val any) ([]byte, error) {
 	if val == nil {

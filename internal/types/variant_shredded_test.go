@@ -125,93 +125,6 @@ func TestNewShreddedPrimitive(t *testing.T) {
 	}
 }
 
-func TestShreddedPrimitiveValue(t *testing.T) {
-	primitive := func(p, scale uint8) ShreddedPrimitive { return ShreddedPrimitive{primitive: p, scale: scale} }
-	tests := map[string]struct {
-		p    ShreddedPrimitive
-		val  any
-		want any
-	}{
-		"null":        {p: primitive(variantPrimitiveDate, 0)},
-		"passthrough": {p: ShreddedPrimitive{}, val: "iceberg", want: "iceberg"},
-		"int8":        {p: primitive(variantPrimitiveInt8, 0), val: int32(-128), want: int8(-128)},
-		"int16":       {p: primitive(variantPrimitiveInt16, 0), val: int32(32767), want: int16(32767)},
-		"binary":      {p: primitive(variantPrimitiveBinary, 0), val: "\x0a\x0b", want: []byte{0x0a, 0x0b}},
-		"date":        {p: primitive(variantPrimitiveDate, 0), val: int32(20034), want: Variant{Value: []byte{0x2c, 0x42, 0x4e, 0x00, 0x00}}},
-		"decimal4":    {p: primitive(variantPrimitiveDecimal4, 4), val: int32(-123456789), want: Variant{Value: []byte{0x20, 0x04, 0xeb, 0x32, 0xa4, 0xf8}}},
-		"decimal8":    {p: primitive(variantPrimitiveDecimal8, 9), val: int64(1), want: Variant{Value: []byte{0x24, 0x09, 1, 0, 0, 0, 0, 0, 0, 0}}},
-		"decimal16": {
-			p: primitive(variantPrimitiveDecimal16, 2), val: "\x01\x02",
-			want: Variant{Value: []byte{0x28, 0x02, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
-		},
-		"decimal16_negative": {
-			p: primitive(variantPrimitiveDecimal16, 0), val: []byte{0xff, 0x00},
-			want: Variant{Value: []byte{0x28, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}},
-		},
-		"decimal16_empty": {p: primitive(variantPrimitiveDecimal16, 0), val: "", want: Variant{Value: append([]byte{0x28}, make([]byte, 17)...)}},
-		// A wider column's sign padding is dropped.
-		"decimal16_padded": {
-			p: primitive(variantPrimitiveDecimal16, 2), val: string(make([]byte, 19)) + "\x7b",
-			want: Variant{Value: append([]byte{0x28, 0x02, 0x7b}, make([]byte, 15)...)},
-		},
-		"decimal16_padded_negative": {
-			p: primitive(variantPrimitiveDecimal16, 0), val: "\xff\xff\xff\x80" + string(make([]byte, 15)),
-			want: Variant{Value: append(append([]byte{0x28, 0x00}, make([]byte, 15)...), 0x80)},
-		},
-		"time":            {p: primitive(variantPrimitiveTimeNTZ, 0), val: int64(1), want: Variant{Value: []byte{0x44, 1, 0, 0, 0, 0, 0, 0, 0}}},
-		"timestamp_nanos": {p: primitive(variantPrimitiveTimestampNTZNano, 0), val: int64(-1), want: Variant{Value: []byte{0x4c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}}},
-		"uuid": {
-			p: primitive(variantPrimitiveUUID, 0), val: "\xf2\x4f\x9b\x64\x81\xfa\x49\xd1\xb7\x4e\x8c\x09\xa6\xe3\x1c\x56",
-			want: Variant{Value: []byte{0x50, 0xf2, 0x4f, 0x9b, 0x64, 0x81, 0xfa, 0x49, 0xd1, 0xb7, 0x4e, 0x8c, 0x09, 0xa6, 0xe3, 0x1c, 0x56}},
-		},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			got, err := tc.p.Value(tc.val)
-			require.NoError(t, err)
-			require.Equal(t, tc.want, got)
-		})
-	}
-
-	failures := map[string]struct {
-		p       ShreddedPrimitive
-		val     any
-		message string
-	}{
-		"int8_range":        {primitive(variantPrimitiveInt8, 0), int32(128), "128 is not an INT(8)"},
-		"int16_range":       {primitive(variantPrimitiveInt16, 0), int32(-32769), "-32769 is not an INT(16)"},
-		"int8_type":         {primitive(variantPrimitiveInt8, 0), int64(1), "is not an INT(8)"},
-		"date_type":         {primitive(variantPrimitiveDate, 0), int64(1), "int64 is not a DATE"},
-		"decimal4_type":     {primitive(variantPrimitiveDecimal4, 0), int64(1), "int64 is not a DECIMAL on INT32"},
-		"decimal8_type":     {primitive(variantPrimitiveDecimal8, 0), int32(1), "int32 is not a DECIMAL on INT64"},
-		"decimal16_type":    {primitive(variantPrimitiveDecimal16, 0), int32(1), "int32 is not byte-backed"},
-		"decimal16_width":   {primitive(variantPrimitiveDecimal16, 0), "\x01" + string(make([]byte, 16)), "DECIMAL of 17 bytes does not fit a decimal16"},
-		"decimal16_sign":    {primitive(variantPrimitiveDecimal16, 0), "\x00\x80" + string(make([]byte, 15)), "DECIMAL of 17 bytes does not fit a decimal16"},
-		"timestamp_type":    {primitive(variantPrimitiveTimestampMicro, 0), int32(1), "int32 is not a TIME or TIMESTAMP"},
-		"uuid_length":       {primitive(variantPrimitiveUUID, 0), "abc", "of 3 bytes is not 16 bytes long"},
-		"binary_not_backed": {primitive(variantPrimitiveBinary, 0), true, "bool is not byte-backed"},
-	}
-	for name, tc := range failures {
-		t.Run(name, func(t *testing.T) {
-			_, err := tc.p.Value(tc.val)
-			require.ErrorContains(t, err, tc.message)
-		})
-	}
-}
-
-// Each converted value decodes as the VARIANT type the spec gives its column.
-func TestShreddedPrimitiveDecodes(t *testing.T) {
-	date, err := NewShreddedPrimitive(shreddedColumn(format.Type_INT32, &format.LogicalType{DATE: format.NewDateType()}))
-	require.NoError(t, err)
-	v, err := date.Value(int32(20034))
-	require.NoError(t, err)
-	encoded, err := EncodeGoValueAsVariantWithMetadata(map[string]any{"d": v}, EncodeVariantMetadata([]string{"d"}))
-	require.NoError(t, err)
-	decoded, err := ConvertVariantValue(Variant{Metadata: EncodeVariantMetadata([]string{"d"}), Value: encoded})
-	require.NoError(t, err)
-	require.Equal(t, map[string]any{"d": "2024-11-07"}, decoded)
-}
-
 func TestShreddedPrimitiveEncode(t *testing.T) {
 	primitive := func(p, scale uint8) ShreddedPrimitive { return ShreddedPrimitive{primitive: p, scale: scale} }
 	longStr := string(make([]byte, 70))
@@ -239,8 +152,26 @@ func TestShreddedPrimitiveEncode(t *testing.T) {
 		"decimal4":     {p: primitive(variantPrimitiveDecimal4, 2), val: int32(1234), want: []byte{0x20, 0x02, 0xd2, 0x04, 0, 0}, decoded: "12.34"},
 		"decimal8":     {p: primitive(variantPrimitiveDecimal8, 3), val: int64(1005), want: []byte{0x24, 0x03, 0xed, 0x03, 0, 0, 0, 0, 0, 0}, decoded: "1.005"},
 		"decimal16":    {p: primitive(variantPrimitiveDecimal16, 2), val: "\x01\x02", want: []byte{0x28, 0x02, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, decoded: "2.58"},
-		"time":         {p: primitive(variantPrimitiveTimeNTZ, 0), val: int64(1_000_000), want: []byte{0x44, 0x40, 0x42, 0x0f, 0, 0, 0, 0, 0}, decoded: "00:00:01.000000"},
-		"timestamp":    {p: primitive(variantPrimitiveTimestampMicro, 0), val: int64(0), want: []byte{0x30, 0, 0, 0, 0, 0, 0, 0, 0}, decoded: "1970-01-01T00:00:00.000000Z"},
+		"decimal16_negative": {
+			p: primitive(variantPrimitiveDecimal16, 0), val: []byte{0xff, 0x00},
+			want:    []byte{0x28, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+			decoded: "-256",
+		},
+		"decimal16_empty": {p: primitive(variantPrimitiveDecimal16, 0), val: "", want: append([]byte{0x28}, make([]byte, 17)...), decoded: "0"},
+		// A wider column's sign padding is dropped.
+		"decimal16_padded": {
+			p: primitive(variantPrimitiveDecimal16, 2), val: string(make([]byte, 19)) + "\x7b",
+			want:    append([]byte{0x28, 0x02, 0x7b}, make([]byte, 15)...),
+			decoded: "1.23",
+		},
+		"decimal16_padded_negative": {
+			p: primitive(variantPrimitiveDecimal16, 0), val: "\xff\xff\xff\x80" + string(make([]byte, 15)),
+			want:    append(append([]byte{0x28, 0x00}, make([]byte, 15)...), 0x80),
+			decoded: "-170141183460469231731687303715884105728",
+		},
+		"time":            {p: primitive(variantPrimitiveTimeNTZ, 0), val: int64(1_000_000), want: []byte{0x44, 0x40, 0x42, 0x0f, 0, 0, 0, 0, 0}, decoded: "00:00:01.000000"},
+		"timestamp":       {p: primitive(variantPrimitiveTimestampMicro, 0), val: int64(0), want: []byte{0x30, 0, 0, 0, 0, 0, 0, 0, 0}, decoded: "1970-01-01T00:00:00.000000Z"},
+		"timestamp_nanos": {p: primitive(variantPrimitiveTimestampNTZNano, 0), val: int64(-1), want: []byte{0x4c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, decoded: "1969-12-31T23:59:59.999999999"},
 		"uuid": {
 			p: primitive(variantPrimitiveUUID, 0), val: "\xf2\x4f\x9b\x64\x81\xfa\x49\xd1\xb7\x4e\x8c\x09\xa6\xe3\x1c\x56",
 			want:    []byte{0x50, 0xf2, 0x4f, 0x9b, 0x64, 0x81, 0xfa, 0x49, 0xd1, 0xb7, 0x4e, 0x8c, 0x09, 0xa6, 0xe3, 0x1c, 0x56},
@@ -268,6 +199,7 @@ func TestShreddedPrimitiveEncode(t *testing.T) {
 	}{
 		"bool_type":    {primitive(variantPrimitiveTrue, 0), int32(1), "int32 is not a BOOLEAN"},
 		"int8_range":   {primitive(variantPrimitiveInt8, 0), int32(128), "128 is not an INT(8)"},
+		"int8_type":    {primitive(variantPrimitiveInt8, 0), int64(1), "is not an INT(8)"},
 		"int16_range":  {primitive(variantPrimitiveInt16, 0), int32(-32769), "-32769 is not an INT(16)"},
 		"int32_type":   {primitive(variantPrimitiveInt32, 0), int64(1), "int64 is not an INT32"},
 		"int64_type":   {primitive(variantPrimitiveInt64, 0), int32(1), "int32 is not an INT64"},
@@ -279,6 +211,8 @@ func TestShreddedPrimitiveEncode(t *testing.T) {
 		"dec4_type":    {primitive(variantPrimitiveDecimal4, 0), int64(1), "int64 is not a DECIMAL on INT32"},
 		"dec8_type":    {primitive(variantPrimitiveDecimal8, 0), int32(1), "int32 is not a DECIMAL on INT64"},
 		"dec16_type":   {primitive(variantPrimitiveDecimal16, 0), int32(1), "int32 is not byte-backed"},
+		"dec16_width":  {primitive(variantPrimitiveDecimal16, 0), "\x01" + string(make([]byte, 16)), "DECIMAL of 17 bytes does not fit a decimal16"},
+		"dec16_sign":   {primitive(variantPrimitiveDecimal16, 0), "\x00\x80" + string(make([]byte, 15)), "DECIMAL of 17 bytes does not fit a decimal16"},
 		"ts_type":      {primitive(variantPrimitiveTimestampMicro, 0), int32(1), "int32 is not a TIME or TIMESTAMP"},
 		"uuid_len":     {primitive(variantPrimitiveUUID, 0), "abc", "of 3 bytes is not 16 bytes long"},
 		"unknown_prim": {ShreddedPrimitive{}, int32(1), "unknown shredded VARIANT primitive"},

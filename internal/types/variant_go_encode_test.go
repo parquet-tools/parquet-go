@@ -8,7 +8,18 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/parquet-tools/parquet/internal/cycle"
 )
+
+func encodeGoValueAsVariant(v any) ([]byte, error) {
+	return encodeGoValue(new(cycle.Guard), v)
+}
+
+func encodeGoValueAsVariantWithMetadata(v any, metadata []byte) ([]byte, error) {
+	enc := variantEncoder{metadata: metadata}
+	return enc.encode(v)
+}
 
 //nolint:gocognit
 func TestEncodeGoValueAsVariant(t *testing.T) {
@@ -135,7 +146,7 @@ func TestEncodeGoValueAsVariant(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			encoded, err := EncodeGoValueAsVariant(tc.input)
+			encoded, err := encodeGoValueAsVariant(tc.input)
 			if err != nil {
 				t.Fatalf("encode error: %v", err)
 			}
@@ -155,7 +166,7 @@ func TestEncodeGoValueAsVariant_UnsupportedType(t *testing.T) {
 	type MyStruct struct {
 		Field int
 	}
-	_, err := EncodeGoValueAsVariant(MyStruct{Field: 1})
+	_, err := encodeGoValueAsVariant(MyStruct{Field: 1})
 	if err == nil {
 		t.Error("expected error for unsupported type")
 	}
@@ -165,7 +176,7 @@ func TestEncodeGoValueAsVariant_Binary(t *testing.T) {
 	meta := &variantMetadata{dictionary: []string{}}
 	input := []byte{0x01, 0x02, 0x03, 0x04}
 
-	encoded, err := EncodeGoValueAsVariant(input)
+	encoded, err := encodeGoValueAsVariant(input)
 	if err != nil {
 		t.Fatalf("encode error: %v", err)
 	}
@@ -192,7 +203,7 @@ func TestEncodeGoValueAsVariantWithMetadata(t *testing.T) {
 		"age":  int32(42),
 	}
 
-	encoded, err := EncodeGoValueAsVariantWithMetadata(obj, metadata)
+	encoded, err := encodeGoValueAsVariantWithMetadata(obj, metadata)
 	if err != nil {
 		t.Fatalf("encode error: %v", err)
 	}
@@ -219,7 +230,7 @@ func TestEncodeGoValueAsVariantWithMetadata(t *testing.T) {
 func TestEncodeGoValueAsVariantWithMetadata_Nil(t *testing.T) {
 	metadata := EncodeVariantMetadata([]string{})
 
-	encoded, err := EncodeGoValueAsVariantWithMetadata(nil, metadata)
+	encoded, err := encodeGoValueAsVariantWithMetadata(nil, metadata)
 	if err != nil {
 		t.Fatalf("encode error: %v", err)
 	}
@@ -244,7 +255,7 @@ func TestEncodeGoValueAsVariantWithMetadata_MissingField(t *testing.T) {
 		"missing": "value", // Not in dictionary
 	}
 
-	_, err := EncodeGoValueAsVariantWithMetadata(obj, metadata)
+	_, err := encodeGoValueAsVariantWithMetadata(obj, metadata)
 	if err == nil {
 		t.Error("expected error for missing field in dictionary")
 	}
@@ -261,7 +272,7 @@ func TestEncodeGoValueAsVariantWithMetadata_ArrayOfObjects(t *testing.T) {
 		map[string]any{"id": int32(2)},
 	}
 
-	encoded, err := EncodeGoValueAsVariantWithMetadata(arr, metadata)
+	encoded, err := encodeGoValueAsVariantWithMetadata(arr, metadata)
 	if err != nil {
 		t.Fatalf("encode error: %v", err)
 	}
@@ -364,7 +375,7 @@ func TestVariantObjectFieldOrder(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, tc.want, v.Value)
 			}
-			value, err := EncodeGoValueAsVariantWithMetadata(tc.input, reversedMetadata)
+			value, err := encodeGoValueAsVariantWithMetadata(tc.input, reversedMetadata)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantReversedIDs, value)
 		})
@@ -484,7 +495,7 @@ func TestEncodeGoValueAsVariant_JSONNumber(t *testing.T) {
 	meta := &variantMetadata{dictionary: []string{}}
 
 	t.Run("json_number_int", func(t *testing.T) {
-		encoded, err := EncodeGoValueAsVariant(json.Number("12345"))
+		encoded, err := encodeGoValueAsVariant(json.Number("12345"))
 		require.NoError(t, err)
 		decoded, err := decodeVariantValue(encoded, meta)
 		require.NoError(t, err)
@@ -492,7 +503,7 @@ func TestEncodeGoValueAsVariant_JSONNumber(t *testing.T) {
 	})
 
 	t.Run("json_number_float", func(t *testing.T) {
-		encoded, err := EncodeGoValueAsVariant(json.Number("3.14"))
+		encoded, err := encodeGoValueAsVariant(json.Number("3.14"))
 		require.NoError(t, err)
 		decoded, err := decodeVariantValue(encoded, meta)
 		require.NoError(t, err)
@@ -500,7 +511,7 @@ func TestEncodeGoValueAsVariant_JSONNumber(t *testing.T) {
 	})
 
 	t.Run("json_number_invalid", func(t *testing.T) {
-		_, err := EncodeGoValueAsVariant(json.Number("not_a_number"))
+		_, err := encodeGoValueAsVariant(json.Number("not_a_number"))
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "invalid json.Number")
 	})
@@ -509,7 +520,7 @@ func TestEncodeGoValueAsVariant_JSONNumber(t *testing.T) {
 // TestEncodeGoValueAsVariant_ArrayError covers the error path when an array element fails.
 func TestEncodeGoValueAsVariant_ArrayError(t *testing.T) {
 	type unsupported struct{ Field int }
-	_, err := EncodeGoValueAsVariant([]any{unsupported{Field: 1}})
+	_, err := encodeGoValueAsVariant([]any{unsupported{Field: 1}})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "encode array element 0")
 }
@@ -521,7 +532,7 @@ func TestEncodeGoValueAsVariantWithMetadata_Variant(t *testing.T) {
 
 	t.Run("variant_value", func(t *testing.T) {
 		v := Variant{Metadata: metadata, Value: EncodeVariantInt32(42)}
-		encoded, err := EncodeGoValueAsVariantWithMetadata(v, metadata)
+		encoded, err := encodeGoValueAsVariantWithMetadata(v, metadata)
 		require.NoError(t, err)
 		decoded, err := decodeVariantValue(encoded, meta)
 		require.NoError(t, err)
@@ -530,7 +541,7 @@ func TestEncodeGoValueAsVariantWithMetadata_Variant(t *testing.T) {
 
 	t.Run("variant_ptr_nil", func(t *testing.T) {
 		var pv *Variant
-		encoded, err := EncodeGoValueAsVariantWithMetadata(pv, metadata)
+		encoded, err := encodeGoValueAsVariantWithMetadata(pv, metadata)
 		require.NoError(t, err)
 		decoded, err := decodeVariantValue(encoded, meta)
 		require.NoError(t, err)
@@ -539,7 +550,7 @@ func TestEncodeGoValueAsVariantWithMetadata_Variant(t *testing.T) {
 
 	t.Run("variant_ptr_non_nil", func(t *testing.T) {
 		pv := &Variant{Metadata: metadata, Value: EncodeVariantString("hello")}
-		encoded, err := EncodeGoValueAsVariantWithMetadata(pv, metadata)
+		encoded, err := encodeGoValueAsVariantWithMetadata(pv, metadata)
 		require.NoError(t, err)
 		decoded, err := decodeVariantValue(encoded, meta)
 		require.NoError(t, err)
@@ -555,7 +566,7 @@ func TestEncodeGoValueAsVariantWithMetadata_InvalidMetadata(t *testing.T) {
 	// Pass malformed metadata bytes that will fail decodeVariantMetadata.
 	invalidMeta := []byte{0xff, 0xff, 0xff}
 
-	_, err := EncodeGoValueAsVariantWithMetadata(testStruct{Name: "hello"}, invalidMeta)
+	_, err := encodeGoValueAsVariantWithMetadata(testStruct{Name: "hello"}, invalidMeta)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "decode metadata for struct encoding")
 }
@@ -564,7 +575,7 @@ func TestEncodeGoValueAsVariantWithMetadata_InvalidMetadata(t *testing.T) {
 func TestEncodeGoValueAsVariantWithMetadata_SliceError(t *testing.T) {
 	type unsupported struct{ Field int }
 	metadata := EncodeVariantMetadata([]string{})
-	_, err := EncodeGoValueAsVariantWithMetadata([]any{unsupported{Field: 1}}, metadata)
+	_, err := encodeGoValueAsVariantWithMetadata([]any{unsupported{Field: 1}}, metadata)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "encode array element 0")
 }
@@ -573,7 +584,7 @@ func TestEncodeGoValueAsVariantWithMetadata_SliceError(t *testing.T) {
 func TestEncodeGoValueAsVariantWithMetadata_MapError(t *testing.T) {
 	// Invalid metadata makes encodeMapAsVariant fail at buildFieldNameToID.
 	invalidMeta := []byte{0xff, 0xff, 0xff}
-	_, err := EncodeGoValueAsVariantWithMetadata(map[string]any{"key": "val"}, invalidMeta)
+	_, err := encodeGoValueAsVariantWithMetadata(map[string]any{"key": "val"}, invalidMeta)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "decode metadata for object encoding")
 }
@@ -608,7 +619,7 @@ func TestEncodeGoValueAsVariantWithMetadata_UnexportedField(t *testing.T) {
 	meta, _ := decodeVariantMetadata(metadata)
 
 	s := withPrivate{Name: "hello", private: 42}
-	encoded, err := EncodeGoValueAsVariantWithMetadata(s, metadata)
+	encoded, err := encodeGoValueAsVariantWithMetadata(s, metadata)
 	require.NoError(t, err)
 
 	decoded, err := decodeVariantValue(encoded, meta)
@@ -629,7 +640,7 @@ func TestEncodeGoValueAsVariantWithMetadata_StructFieldNotInDict(t *testing.T) {
 	dictionary := []string{"Name"}
 	metadata := EncodeVariantMetadata(dictionary)
 
-	_, err := EncodeGoValueAsVariantWithMetadata(testStruct{Name: "hello", Age: 42}, metadata)
+	_, err := encodeGoValueAsVariantWithMetadata(testStruct{Name: "hello", Age: 42}, metadata)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not in metadata dictionary")
 }
@@ -644,7 +655,7 @@ func TestEncodeGoValueAsVariantWithMetadata_StructFieldEncodeError(t *testing.T)
 	metadata := EncodeVariantMetadata(dictionary)
 
 	// Value field contains an unsupported type that will fail encoding
-	_, err := EncodeGoValueAsVariantWithMetadata(outer{Value: unsupported{Field: 1}}, metadata)
+	_, err := encodeGoValueAsVariantWithMetadata(outer{Value: unsupported{Field: 1}}, metadata)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "encode struct field")
 }
@@ -690,7 +701,7 @@ func TestAnyToVariant_NilMapValue(t *testing.T) {
 // TestEncodeMapAsVariant_ValueError covers the field encoding error in encodeMapAsVariant.
 func TestEncodeMapAsVariant_ValueError(t *testing.T) {
 	metadata := EncodeVariantMetadata([]string{"ch"})
-	_, err := EncodeGoValueAsVariantWithMetadata(map[string]any{"ch": make(chan bool)}, metadata)
+	_, err := encodeGoValueAsVariantWithMetadata(map[string]any{"ch": make(chan bool)}, metadata)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "encode object field")
 }
@@ -720,10 +731,10 @@ func TestAnyToVariantNestedVariant(t *testing.T) {
 			require.Equal(t, map[string]any{"a": tc.want}, decoded)
 		})
 	}
-	encoded, err := EncodeGoValueAsVariantWithMetadata(inner, EncodeVariantMetadata([]string{"z", "a", "b"}))
+	encoded, err := encodeGoValueAsVariantWithMetadata(inner, EncodeVariantMetadata([]string{"z", "a", "b"}))
 	require.NoError(t, err)
 	require.Equal(t, EncodeVariantObject([]uint32{2}, [][]byte{date}), encoded)
-	_, err = EncodeGoValueAsVariantWithMetadata(inner, EncodeVariantMetadata([]string{"a"}))
+	_, err = encodeGoValueAsVariantWithMetadata(inner, EncodeVariantMetadata([]string{"a"}))
 	require.ErrorContains(t, err, `field "b" not in metadata dictionary`)
 }
 
@@ -754,7 +765,7 @@ func TestEmbedLegacyVariantObject(t *testing.T) {
 	legacy[0] = 0x12 // Legacy header with two-byte offsets and one-byte field IDs.
 	src := EncodeVariantMetadata([]string{"b"})
 	v := Variant{src, legacy}
-	got, err := EncodeGoValueAsVariantWithMetadata(v, src)
+	got, err := encodeGoValueAsVariantWithMetadata(v, src)
 	require.NoError(t, err)
 	require.Equal(t, legacy, got)
 	dst := make([]string, 257)
@@ -762,7 +773,7 @@ func TestEmbedLegacyVariantObject(t *testing.T) {
 		dst[i] = fmt.Sprintf("a%d", i)
 	}
 	dst[256] = "b"
-	got, err = EncodeGoValueAsVariantWithMetadata(v, EncodeVariantMetadata(dst))
+	got, err = encodeGoValueAsVariantWithMetadata(v, EncodeVariantMetadata(dst))
 	require.NoError(t, err)
 	require.Equal(t, EncodeVariantObject([]uint32{256}, [][]byte{payload}), got)
 }
@@ -798,11 +809,11 @@ func TestEmbeddedVariantWideContainer(t *testing.T) {
 	payload := EncodeVariantString(strings.Repeat("x", 65536))
 	child := EncodeVariantObject([]uint32{0}, [][]byte{payload})
 	value := EncodeVariantArray([][]byte{child})
-	got, err := EncodeGoValueAsVariantWithMetadata(Variant{src, value}, dst)
+	got, err := encodeGoValueAsVariantWithMetadata(Variant{src, value}, dst)
 	require.NoError(t, err)
 	require.Equal(t, EncodeVariantArray([][]byte{EncodeVariantObject([]uint32{uint32(last)}, [][]byte{payload})}), got)
 
-	_, err = EncodeGoValueAsVariantWithMetadata(Variant{[]byte{0xff}, value}, dst)
+	_, err = encodeGoValueAsVariantWithMetadata(Variant{[]byte{0xff}, value}, dst)
 	require.ErrorContains(t, err, "decode embedded variant metadata")
 }
 
@@ -834,7 +845,7 @@ func TestVariantCycleDetection(t *testing.T) {
 		m["self"] = m
 		_, err := AnyToVariant(m)
 		require.ErrorContains(t, err, "cycle")
-		_, err = EncodeGoValueAsVariantWithMetadata(m, EncodeVariantMetadata([]string{"self"}))
+		_, err = encodeGoValueAsVariantWithMetadata(m, EncodeVariantMetadata([]string{"self"}))
 		require.ErrorContains(t, err, "cycle")
 	})
 
@@ -843,9 +854,9 @@ func TestVariantCycleDetection(t *testing.T) {
 		s[0] = s
 		_, err := AnyToVariant(s)
 		require.ErrorContains(t, err, "cycle")
-		_, err = EncodeGoValueAsVariant(s)
+		_, err = encodeGoValueAsVariant(s)
 		require.ErrorContains(t, err, "cycle")
-		_, err = EncodeGoValueAsVariantWithMetadata(s, EncodeVariantMetadata(nil))
+		_, err = encodeGoValueAsVariantWithMetadata(s, EncodeVariantMetadata(nil))
 		require.ErrorContains(t, err, "cycle")
 	})
 
@@ -857,12 +868,12 @@ func TestVariantCycleDetection(t *testing.T) {
 		n.Next = n
 		_, err := AnyToVariant(n)
 		require.ErrorContains(t, err, "cycle")
-		_, err = EncodeGoValueAsVariantWithMetadata(n, EncodeVariantMetadata([]string{"Next"}))
+		_, err = encodeGoValueAsVariantWithMetadata(n, EncodeVariantMetadata([]string{"Next"}))
 		require.ErrorContains(t, err, "cycle")
 
 		// Nil pointer encodes as null variant.
 		var nilNode *node
-		b, err := EncodeGoValueAsVariantWithMetadata(nilNode, EncodeVariantMetadata([]string{"Next"}))
+		b, err := encodeGoValueAsVariantWithMetadata(nilNode, EncodeVariantMetadata([]string{"Next"}))
 		require.NoError(t, err)
 		require.Equal(t, EncodeVariantNull(), b)
 	})
@@ -896,7 +907,7 @@ func BenchmarkEncodeGoValueAsVariantWithMetadataNestedObjects(b *testing.B) {
 	payload := nestedVariantPayload()
 	meta, _ := EncodeVariantMetadataSorted([]string{"items", "count", "id", "label", "nested", "active", "score"})
 	for b.Loop() {
-		if _, err := EncodeGoValueAsVariantWithMetadata(payload, meta); err != nil {
+		if _, err := encodeGoValueAsVariantWithMetadata(payload, meta); err != nil {
 			b.Fatal(err)
 		}
 	}
