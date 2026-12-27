@@ -99,38 +99,6 @@ var (
 	AnyToVariant = itypes.AnyToVariant
 	// ConvertVariantValue decodes a Parquet VARIANT into Go values.
 	ConvertVariantValue = itypes.ConvertVariantValue
-	// ReconstructVariant combines shredded VARIANT typed values with binary fallback bytes.
-	ReconstructVariant = itypes.ReconstructVariant
-	// MergeVariantWithTypedValue merges a shredded typed value into VARIANT value bytes.
-	MergeVariantWithTypedValue = itypes.MergeVariantWithTypedValue
-	// EncodeGoValueAsVariant encodes a Go value as VARIANT value bytes.
-	EncodeGoValueAsVariant = itypes.EncodeGoValueAsVariant
-	// EncodeGoValueAsVariantWithMetadata encodes a Go value against an existing VARIANT metadata dictionary.
-	EncodeGoValueAsVariantWithMetadata = itypes.EncodeGoValueAsVariantWithMetadata
-	// EncodeVariantMetadata encodes a VARIANT metadata dictionary.
-	EncodeVariantMetadata = itypes.EncodeVariantMetadata
-	// EncodeVariantMetadataSorted encodes a sorted VARIANT metadata dictionary and field-ID map.
-	EncodeVariantMetadataSorted = itypes.EncodeVariantMetadataSorted
-	// EncodeVariantNull encodes a VARIANT null value.
-	EncodeVariantNull = itypes.EncodeVariantNull
-	// EncodeVariantBool encodes a VARIANT boolean value.
-	EncodeVariantBool = itypes.EncodeVariantBool
-	// EncodeVariantInt8 encodes a VARIANT int8 value.
-	EncodeVariantInt8 = itypes.EncodeVariantInt8
-	// EncodeVariantInt16 encodes a VARIANT int16 value.
-	EncodeVariantInt16 = itypes.EncodeVariantInt16
-	// EncodeVariantInt32 encodes a VARIANT int32 value.
-	EncodeVariantInt32 = itypes.EncodeVariantInt32
-	// EncodeVariantInt64 encodes a VARIANT int64 value.
-	EncodeVariantInt64 = itypes.EncodeVariantInt64
-	// EncodeVariantFloat encodes a VARIANT float32 value.
-	EncodeVariantFloat = itypes.EncodeVariantFloat
-	// EncodeVariantDouble encodes a VARIANT float64 value.
-	EncodeVariantDouble = itypes.EncodeVariantDouble
-	// EncodeVariantString encodes a VARIANT string value.
-	EncodeVariantString = itypes.EncodeVariantString
-	// EncodeVariantArray encodes a VARIANT array from encoded element bytes.
-	EncodeVariantArray = itypes.EncodeVariantArray
 
 	// ConvertBSONLogicalValue renders a BSON value to canonical Extended JSON.
 	ConvertBSONLogicalValue = itypes.RenderBSON

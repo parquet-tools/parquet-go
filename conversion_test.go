@@ -39,7 +39,6 @@ func TestCheckedConversions(t *testing.T) {
 		}},
 		{"scale", func() error { _, err := parquet.DECIMAL_INT_ToString(1, 2, 3); return err }},
 		{"empty", func() error { _, err := parquet.DECIMAL_BYTE_ARRAY_ToString(nil, 1, 0); return err }},
-		{"variant", func() error { _, err := parquet.EncodeVariantObject(nil, [][]byte{{0}}); return err }},
 	} {
 		t.Run(tc.name, func(t *testing.T) { require.Error(t, tc.run()) })
 	}
@@ -135,42 +134,6 @@ func TestPhysicalValueChecks(t *testing.T) {
 	for _, val := range []any{[]byte{}, ""} {
 		_, err = parquet.ConvertDecimalValue(val, format.TypePtr(format.Type_BYTE_ARRAY), 1, 0)
 		require.ErrorIs(t, err, parquet.ErrUnrenderable)
-	}
-}
-
-func TestEncodeVariantObject(t *testing.T) {
-	one, two := parquet.EncodeVariantInt32(1), parquet.EncodeVariantInt32(2)
-	null := parquet.EncodeVariantNull()
-	for _, tc := range []struct {
-		name    string
-		ids     []uint32
-		values  [][]byte
-		message string
-	}{
-		{"nil", []uint32{0}, [][]byte{nil}, "empty"},
-		{"empty", []uint32{0, 1}, [][]byte{one, {}}, "empty"},
-		{"duplicate", []uint32{0, 0}, [][]byte{one, two}, "duplicate field ID 0"},
-		{"nonadjacent", []uint32{2, 0, 2}, [][]byte{one, null, two}, "duplicate field ID 2"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b, err := parquet.EncodeVariantObject(tc.ids, tc.values)
-			require.ErrorContains(t, err, tc.message)
-			require.Nil(t, b)
-		})
-	}
-	for _, tc := range []struct {
-		ids    []uint32
-		values [][]byte
-		want   map[string]any
-	}{
-		{nil, nil, map[string]any{}},
-		{[]uint32{1, 0}, [][]byte{null, parquet.EncodeVariantString("ok")}, map[string]any{"a": nil, "b": "ok"}},
-	} {
-		b, err := parquet.EncodeVariantObject(tc.ids, tc.values)
-		require.NoError(t, err)
-		got, err := parquet.ConvertVariantValue(parquet.Variant{Metadata: parquet.EncodeVariantMetadata([]string{"b", "a"}), Value: b})
-		require.NoError(t, err)
-		require.Equal(t, tc.want, got)
 	}
 }
 

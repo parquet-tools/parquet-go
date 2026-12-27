@@ -11,9 +11,6 @@ type ColumnPath = columnpath.Path
 // SchemaHandler holds a Parquet schema tree and finds its elements by [ColumnPath].
 type SchemaHandler = ischema.SchemaHandler
 
-// VariantSchemaInfo describes a VARIANT group column and its metadata/value/typed_value children.
-type VariantSchemaInfo = ischema.VariantSchemaInfo
-
 var (
 	// StringToVariableName converts a schema field name to an exported Go identifier.
 	StringToVariableName = ischema.StringToVariableName

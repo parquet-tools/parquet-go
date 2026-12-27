@@ -90,14 +90,4 @@ func TestFixedWidthAPI(t *testing.T) {
 	decimalText, err := parquet.FormatDecimalBytes([]byte{123}, 3, scale)
 	require.NoError(t, err)
 	require.Equal(t, "1.23", decimalText)
-	_, ids := parquet.EncodeVariantMetadataSorted([]string{"b", "a"})
-	require.Equal(t, map[string]uint32{"a": 0, "b": 1}, ids)
-	for _, id := range []uint32{0, 255, 256, 65535, 65536, 0xffffffff} {
-		b, err := parquet.EncodeVariantObject([]uint32{id}, [][]byte{parquet.EncodeVariantNull()})
-		require.NoError(t, err)
-		require.NotEmpty(t, b)
-		if id == 0xffffffff {
-			require.Equal(t, []byte{255, 255, 255, 255}, b[2:6])
-		}
-	}
 }
