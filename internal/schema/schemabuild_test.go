@@ -386,20 +386,14 @@ func TestNewSchemaHandlerFromStruct(t *testing.T) {
 }
 
 func TestNewSchemaHandlerFromStruct_VariantInfo(t *testing.T) {
-	type VariantType struct {
-		Metadata []byte `parquet:"name=metadata, type=BYTE_ARRAY, encoding=DELTA_LENGTH_BYTE_ARRAY, compression=ZSTD"`
-		Value    []byte `parquet:"name=value, type=BYTE_ARRAY, encoding=DELTA_LENGTH_BYTE_ARRAY, compression=SNAPPY"`
-	}
-
 	type AllTypes struct {
-		Variant VariantType `parquet:"name=Variant, type=VARIANT, logicaltype=VARIANT, logicaltype.specification_version=1"`
+		Variant any `parquet:"name=Variant, type=VARIANT, logicaltype=VARIANT, logicaltype.specification_version=1, encoding=DELTA_LENGTH_BYTE_ARRAY, compression=ZSTD"`
 	}
 
 	sh, err := NewSchemaHandlerFromStruct(new(AllTypes))
 	require.NoError(t, err)
 
 	// Elements: Parquet_go_root (0), Variant (1), and its metadata (2) and value (3).
-
 	require.Equal(t, int32(2), sh.SchemaElements[1].GetNumChildren())
 	require.NotNil(t, sh.SchemaElements[1].LogicalType)
 	require.NotNil(t, sh.SchemaElements[1].LogicalType.VARIANT)
@@ -416,7 +410,7 @@ func TestNewSchemaHandlerFromStruct_VariantInfo(t *testing.T) {
 	require.Equal(t, "value", sh.infos[3].ExName)
 	require.Equal(t, format.Encoding_DELTA_LENGTH_BYTE_ARRAY, sh.infos[3].Encoding)
 	require.NotNil(t, sh.infos[3].CompressionCodec)
-	require.Equal(t, format.CompressionCodec_SNAPPY, *sh.infos[3].CompressionCodec)
+	require.Equal(t, format.CompressionCodec_ZSTD, *sh.infos[3].CompressionCodec)
 }
 
 func TestNewSchemaHandlerFromStruct_VariantCompressionLevel(t *testing.T) {
@@ -491,7 +485,7 @@ type (
 	repeatedSibling struct {
 		Value int32 `parquet:"name=value, type=INT32"`
 	}
-	// recursiveVariant reaches itself through a VARIANT field, whose struct fields are expanded too.
+	// recursiveVariant is refused because its VARIANT field uses a struct with parquet-tagged fields.
 	recursiveVariant struct {
 		Value int32             `parquet:"name=value, type=INT32"`
 		Next  *recursiveVariant `parquet:"name=next, type=VARIANT"`
@@ -548,7 +542,7 @@ func TestNewSchemaHandlerFromStruct_RecursiveType(t *testing.T) {
 		"repeated":        {new(recursiveRepeated), "recursive type schema.recursiveRepeated"},
 		"map value":       {new(recursiveMap), "recursive type schema.recursiveMap"},
 		"through another": {new(recursiveOuter), "recursive type schema.recursiveOuter"},
-		"variant struct":  {new(recursiveVariant), "recursive type schema.recursiveVariant"},
+		"variant struct":  {new(recursiveVariant), "parquet-tagged fields"},
 		"named slice": {new(struct {
 			T recursiveSlice `parquet:"name=t, type=LIST"`
 		}), "recursive type schema.recursiveSlice"},
@@ -560,7 +554,7 @@ func TestNewSchemaHandlerFromStruct_RecursiveType(t *testing.T) {
 			T indirectSliceA `parquet:"name=t, type=LIST"`
 		}), "field [Element]: recursive type schema.indirectSliceA"},
 		"indirect through three types":      {new(indirectThreeA), "field [A]: recursive type schema.indirectThreeA"},
-		"indirect through a variant struct": {new(indirectVariantA), "field [Back]: recursive type schema.indirectVariantA"},
+		"indirect through a variant struct": {new(indirectVariantA), "parquet-tagged fields"},
 		"indirect through a whole variant":  {new(indirectWholeA), ""},
 		"list of variants": {new(struct {
 			T recursiveSlice `parquet:"name=t, type=LIST, valuetype=VARIANT"`
@@ -775,11 +769,6 @@ func TestNewSchemaHandlerFromStruct_RepeatedElements(t *testing.T) {
 		"integer-pointers": {obj: new(struct {
 			V []*uint8 `parquet:"name=v, type=INT32, convertedtype=UINT_8, repetitiontype=REPEATED"`
 		}), paths: map[string]format.FieldRepetitionType{"V": repeated}},
-		"pointer-field-in-variant-struct": {obj: new(struct {
-			V struct {
-				W *int32 `parquet:"name=w, type=INT32, repetitiontype=REPEATED"`
-			} `parquet:"name=v, type=VARIANT"`
-		}), errMsg: "field [W]: a REPEATED field takes a slice, not *int32"},
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {

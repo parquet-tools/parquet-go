@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet/internal/common"
 	"github.com/parquet-tools/parquet/internal/layout"
 	"github.com/parquet-tools/parquet/internal/schema"
 	"github.com/parquet-tools/parquet/internal/types"
@@ -46,19 +47,20 @@ func column(values []any, rls, dls []int32) *layout.Table {
 	return &layout.Table{Values: values, RepetitionLevels: rls, DefinitionLevels: dls}
 }
 
-// shreddedVar is a VARIANT that shreds its value into an INT32 typed_value.
-type shreddedVar struct {
-	Metadata    []byte  `parquet:"name=metadata, type=BYTE_ARRAY"`
-	Value       *[]byte `parquet:"name=value, type=BYTE_ARRAY"`
-	Typed_value *int32  `parquet:"name=typed_value, type=INT32"`
-}
-
 // shreddedVarSchema returns a schema whose optional VARIANT var holds metadata, value and typed_value, at indexes 2 to 4.
 func shreddedVarSchema(t testing.TB) *schema.SchemaHandler {
 	t.Helper()
-	sh, err := schema.NewSchemaHandlerFromStruct(new(struct {
-		Var *shreddedVar `parquet:"name=var, type=VARIANT"`
-	}))
+	req := format.FieldRepetitionType_REQUIRED
+	opt := format.FieldRepetitionType_OPTIONAL
+	ba := format.Type_BYTE_ARRAY
+	i32 := format.Type_INT32
+	sh, err := schema.NewSchemaHandlerFromSchemaList([]*format.SchemaElement{
+		{Name: common.ParGoRootInName, NumChildren: common.ToPtr(int32(1))},
+		{Name: "var", RepetitionType: &opt, NumChildren: common.ToPtr(int32(3)), LogicalType: &format.LogicalType{VARIANT: format.NewVariantType()}},
+		{Name: "metadata", RepetitionType: &req, Type: &ba},
+		{Name: "value", RepetitionType: &opt, Type: &ba},
+		{Name: "typed_value", RepetitionType: &opt, Type: &i32},
+	})
 	require.NoError(t, err)
 	require.Equal(t, []int32{1}, schema.Variants(sh))
 	return sh
@@ -240,21 +242,18 @@ func reconstructorAt(t testing.TB, sh *schema.SchemaHandler, path string, tables
 func TestVariantReconstructor_Recursive(t *testing.T) {
 	// Var is a VARIANT shredded into Metadata and TypedValue.A, itself shredded into Metadata and Value.
 	metadata := types.EncodeVariantMetadata([]string{"A"})
-	type Inner struct {
-		Metadata []byte `parquet:"name=Metadata, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-		Value    []byte `parquet:"name=Value, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-	}
-	type TypedValue struct {
-		A Inner `parquet:"name=A, repetitiontype=REQUIRED"`
-	}
-	type VarGroup struct {
-		Metadata   []byte     `parquet:"name=Metadata, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-		Value      []byte     `parquet:"name=Value, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-		TypedValue TypedValue `parquet:"name=TypedValue, repetitiontype=REQUIRED"`
-	}
-	sh, err := schema.NewSchemaHandlerFromStruct(new(struct {
-		Var VarGroup `parquet:"name=Var, type=VARIANT, repetitiontype=REQUIRED"`
-	}))
+	req := format.FieldRepetitionType_REQUIRED
+	ba := format.Type_BYTE_ARRAY
+	sh, err := schema.NewSchemaHandlerFromSchemaList([]*format.SchemaElement{
+		{Name: common.ParGoRootInName, NumChildren: common.ToPtr(int32(1))},
+		{Name: "Var", RepetitionType: &req, NumChildren: common.ToPtr(int32(3)), LogicalType: &format.LogicalType{VARIANT: format.NewVariantType()}},
+		{Name: "Metadata", RepetitionType: &req, Type: &ba},
+		{Name: "Value", RepetitionType: &req, Type: &ba},
+		{Name: "TypedValue", RepetitionType: &req, NumChildren: common.ToPtr(int32(1))},
+		{Name: "A", RepetitionType: &req, NumChildren: common.ToPtr(int32(2))},
+		{Name: "Metadata", RepetitionType: &req, Type: &ba},
+		{Name: "Value", RepetitionType: &req, Type: &ba},
+	})
 	require.NoError(t, err)
 	tables, bgn, end := leafTables(t, sh, map[string]*layout.Table{
 		"Var.Metadata":              column([]any{metadata}, []int32{0}, []int32{1}),
@@ -369,13 +368,14 @@ func TestVariantReconstructor_reconstructValue_Coverage(t *testing.T) {
 	})
 
 	t.Run("metadata_as_string_in_variant_group", func(t *testing.T) {
-		type VarGroup struct {
-			Metadata []byte `parquet:"name=Metadata, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-			Value    []byte `parquet:"name=Value, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-		}
-		sh, err := schema.NewSchemaHandlerFromStruct(new(struct {
-			Var VarGroup `parquet:"name=Var, type=VARIANT, repetitiontype=REQUIRED"`
-		}))
+		req := format.FieldRepetitionType_REQUIRED
+		ba := format.Type_BYTE_ARRAY
+		sh, err := schema.NewSchemaHandlerFromSchemaList([]*format.SchemaElement{
+			{Name: common.ParGoRootInName, NumChildren: common.ToPtr(int32(1))},
+			{Name: "Var", RepetitionType: &req, NumChildren: common.ToPtr(int32(2)), LogicalType: &format.LogicalType{VARIANT: format.NewVariantType()}},
+			{Name: "Metadata", RepetitionType: &req, Type: &ba},
+			{Name: "Value", RepetitionType: &req, Type: &ba},
+		})
 		require.NoError(t, err)
 		tables, bgn, end := leafTables(t, sh, map[string]*layout.Table{
 			"Var.Metadata": column([]any{string([]byte{0x01, 0x00, 0x00})}, []int32{0}, []int32{1}),
@@ -392,14 +392,16 @@ func TestVariantReconstructor_reconstructValue_Coverage(t *testing.T) {
 
 	t.Run("variant_group_with_unnamed_typed_value", func(t *testing.T) {
 		// TypedValue is not the spec's typed_value name, so the group is read as an object of its columns.
-		type VarGroupTyped struct {
-			Metadata   []byte `parquet:"name=Metadata, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-			Value      []byte `parquet:"name=Value, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-			TypedValue string `parquet:"name=TypedValue, type=BYTE_ARRAY, convertedtype=UTF8, repetitiontype=REQUIRED"`
-		}
-		sh, err := schema.NewSchemaHandlerFromStruct(new(struct {
-			Var VarGroupTyped `parquet:"name=Var, type=VARIANT, repetitiontype=REQUIRED"`
-		}))
+		req := format.FieldRepetitionType_REQUIRED
+		ba := format.Type_BYTE_ARRAY
+		utf8 := format.ConvertedType_UTF8
+		sh, err := schema.NewSchemaHandlerFromSchemaList([]*format.SchemaElement{
+			{Name: common.ParGoRootInName, NumChildren: common.ToPtr(int32(1))},
+			{Name: "Var", RepetitionType: &req, NumChildren: common.ToPtr(int32(3)), LogicalType: &format.LogicalType{VARIANT: format.NewVariantType()}},
+			{Name: "Metadata", RepetitionType: &req, Type: &ba},
+			{Name: "Value", RepetitionType: &req, Type: &ba},
+			{Name: "TypedValue", RepetitionType: &req, Type: &ba, ConvertedType: &utf8},
+		})
 		require.NoError(t, err)
 		tables, bgn, end := leafTables(t, sh, map[string]*layout.Table{
 			"Var.Metadata":   column([]any{string([]byte{0x01, 0x00, 0x00})}, []int32{0}, []int32{1}),

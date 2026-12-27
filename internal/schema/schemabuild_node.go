@@ -20,12 +20,12 @@ func parseStructFieldTag(tag, fieldName string) (*Tag, error) {
 	return info, nil
 }
 
-// variantUsesStruct reports a VARIANT whose Go struct has tagged fields, which become its columns.
-func variantUsesStruct(t reflect.Type) bool {
+// hasTaggedFields reports whether t is a struct with direct parquet-tagged fields.
+func hasTaggedFields(t reflect.Type) bool {
 	if t.Kind() != reflect.Struct {
 		return false
 	}
-	for i := 0; i < t.NumField(); i++ {
+	for i := range t.NumField() {
 		if t.Field(i).Tag.Get("parquet") != "" {
 			return true
 		}
@@ -37,6 +37,9 @@ func variantUsesStruct(t reflect.Type) bool {
 func createVariantSchema(item *Item, stack *[]*Item, schemaElements *[]*format.SchemaElement, infos *[]*Tag) error {
 	if err := ValidateIntegerKind(item.GoType.Kind()); err != nil {
 		return err
+	}
+	if hasTaggedFields(item.GoType) {
+		return fmt.Errorf("VARIANT field %s cannot use struct %v with parquet-tagged fields; use any or parquet.Variant", item.Info.InName, item.GoType)
 	}
 	// VARIANT is a GROUP with two required BYTE_ARRAY children: Metadata and Value
 	schema := format.NewSchemaElement()
@@ -55,56 +58,34 @@ func createVariantSchema(item *Item, stack *[]*Item, schemaElements *[]*format.S
 		logicalType.VARIANT = format.NewVariantType()
 	}
 	schema.LogicalType = logicalType
+	var numChildren int32 = 2
+	schema.NumChildren = &numChildren
 	*schemaElements = append(*schemaElements, schema)
 	newInfo := &Tag{}
 	DeepCopy(item.Info, newInfo)
 	*infos = append(*infos, newInfo)
 
-	if variantUsesStruct(item.GoType) {
-		numField := int32(item.GoType.NumField())
-		schema.NumChildren = &numField
-		for i := int(numField - 1); i >= 0; i-- {
-			f := item.GoType.Field(i)
-			tagStr := f.Tag.Get("parquet")
+	// Add Value child (required binary)
+	valueItem := NewItem()
+	valueItem.Info = &Tag{InName: "Value", ExName: "value"}
+	valueItem.Info.Type = "BYTE_ARRAY"
+	valueItem.Info.RepetitionType = format.FieldRepetitionType_REQUIRED
+	valueItem.Info.Encoding = item.Info.Encoding
+	valueItem.Info.CompressionCodec = item.Info.CompressionCodec
+	valueItem.Info.CompressionLevel = item.Info.CompressionLevel
+	valueItem.GoType = reflect.TypeFor[[]byte]()
+	*stack = append(*stack, valueItem)
 
-			// ignore item without parquet tag
-			if len(tagStr) <= 0 {
-				(*schema.NumChildren)--
-				continue
-			}
-
-			newItem, err := fieldItem(f, tagStr)
-			if err != nil {
-				return err
-			}
-			*stack = append(*stack, newItem)
-		}
-	} else {
-		var numChildren int32 = 2
-		schema.NumChildren = &numChildren
-
-		// Add Value child (required binary)
-		valueItem := NewItem()
-		valueItem.Info = &Tag{InName: "Value", ExName: "value"}
-		valueItem.Info.Type = "BYTE_ARRAY"
-		valueItem.Info.RepetitionType = format.FieldRepetitionType_REQUIRED
-		valueItem.Info.Encoding = item.Info.Encoding
-		valueItem.Info.CompressionCodec = item.Info.CompressionCodec
-		valueItem.Info.CompressionLevel = item.Info.CompressionLevel
-		valueItem.GoType = reflect.TypeFor[[]byte]()
-		*stack = append(*stack, valueItem)
-
-		// Add Metadata child (required binary)
-		metadataItem := NewItem()
-		metadataItem.Info = &Tag{InName: "Metadata", ExName: "metadata"}
-		metadataItem.Info.Type = "BYTE_ARRAY"
-		metadataItem.Info.RepetitionType = format.FieldRepetitionType_REQUIRED
-		metadataItem.Info.Encoding = item.Info.Encoding
-		metadataItem.Info.CompressionCodec = item.Info.CompressionCodec
-		metadataItem.Info.CompressionLevel = item.Info.CompressionLevel
-		metadataItem.GoType = reflect.TypeFor[[]byte]()
-		*stack = append(*stack, metadataItem)
-	}
+	// Add Metadata child (required binary)
+	metadataItem := NewItem()
+	metadataItem.Info = &Tag{InName: "Metadata", ExName: "metadata"}
+	metadataItem.Info.Type = "BYTE_ARRAY"
+	metadataItem.Info.RepetitionType = format.FieldRepetitionType_REQUIRED
+	metadataItem.Info.Encoding = item.Info.Encoding
+	metadataItem.Info.CompressionCodec = item.Info.CompressionCodec
+	metadataItem.Info.CompressionLevel = item.Info.CompressionLevel
+	metadataItem.GoType = reflect.TypeFor[[]byte]()
+	*stack = append(*stack, metadataItem)
 	return nil
 }
 

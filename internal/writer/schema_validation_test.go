@@ -461,7 +461,7 @@ func TestValidateOptionalFields(t *testing.T) {
 				Metadata []byte `parquet:"name=metadata, type=BYTE_ARRAY"`
 				Value    []byte `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`
 			} `parquet:"name=v, type=VARIANT"`
-		}), "field [v.value]: OPTIONAL requires a pointer"},
+		}), "parquet-tagged fields"},
 		"pointers": {new(struct {
 			S  *string           `parquet:"name=s, type=BYTE_ARRAY, convertedtype=UTF8, repetitiontype=OPTIONAL"`
 			B  *[]byte           `parquet:"name=b, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`
@@ -549,6 +549,10 @@ type (
 	// variantSliceOfMaps reaches itself only through variantMapOfSlices.
 	variantSliceOfMaps []variantMapOfSlices
 	variantMapOfSlices map[string]variantSliceOfMaps
+	// doublePtrCycle passes schema build because fieldItem unwraps only one pointer.
+	doublePtrCycle struct {
+		Next **doublePtrCycle `parquet:"name=next, type=INT32"`
+	}
 )
 
 // TestValidateOptionalFieldsRecursiveVariant pins that a recursive type the schema writes whole, as a VARIANT, does not loop the check.
@@ -572,6 +576,7 @@ func TestValidateOptionalFieldsRecursiveVariant(t *testing.T) {
 		"map of variants": new(struct {
 			V variantMap `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, keyconvertedtype=UTF8, valuetype=VARIANT"`
 		}),
+		"double pointer leaf cycle": new(doublePtrCycle),
 	} {
 		t.Run(name, func(t *testing.T) {
 			done := make(chan error, 1)
@@ -759,34 +764,6 @@ func TestWriterRejectsShreddedOrIncompleteVariants(t *testing.T) {
 		})
 	}
 
-	t.Run("struct-with-optional-value", func(t *testing.T) {
-		type optValueVariant struct {
-			Metadata []byte  `parquet:"name=metadata, type=BYTE_ARRAY"`
-			Value    *[]byte `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`
-		}
-		type row struct {
-			V optValueVariant `parquet:"name=v, type=VARIANT"`
-		}
-		var buf bytes.Buffer
-		_, err := NewParquetWriter(ctx, &buf, new(row), WithNP(1))
-		require.ErrorContains(t, err, "writing shredded VARIANT or OPTIONAL value is not supported")
-		require.Zero(t, buf.Len())
-	})
-
-	t.Run("struct-with-renamed-value-child", func(t *testing.T) {
-		type renamedValueVariant struct {
-			Metadata []byte `parquet:"name=metadata, type=BYTE_ARRAY"`
-			Value    []byte `parquet:"name=typed_value, type=BYTE_ARRAY"`
-		}
-		type row struct {
-			V renamedValueVariant `parquet:"name=v, type=VARIANT"`
-		}
-		var buf bytes.Buffer
-		_, err := NewParquetWriter(ctx, &buf, new(row), WithNP(1))
-		require.ErrorContains(t, err, "VARIANT write requires exactly two REQUIRED BYTE_ARRAY children named metadata and value")
-		require.Zero(t, buf.Len())
-	})
-
 	t.Run("json-writer-and-schema-replacement", func(t *testing.T) {
 		badJSON := `{"Tag":"name=root","Fields":[{"Tag":"name=v, logicaltype=VARIANT","Fields":[{"Tag":"name=metadata, type=BYTE_ARRAY"},{"Tag":"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"}]}]}`
 		var buf bytes.Buffer
@@ -798,5 +775,38 @@ func TestWriterRejectsShreddedOrIncompleteVariants(t *testing.T) {
 		require.NoError(t, err)
 		err = pw.SetSchemaHandlerFromJSON(badJSON)
 		require.ErrorContains(t, err, "writing shredded VARIANT or OPTIONAL value is not supported")
+	})
+
+	t.Run("json-explicit-variant-per-child-codecs", func(t *testing.T) {
+		jsonSchema := `{
+			"Tag": "name=root",
+			"Fields": [{
+				"Tag": "name=v, logicaltype=VARIANT",
+				"Fields": [
+					{"Tag": "name=metadata, type=BYTE_ARRAY, encoding=DELTA_LENGTH_BYTE_ARRAY, compression=ZSTD"},
+					{"Tag": "name=value, type=BYTE_ARRAY, encoding=PLAIN, compression=SNAPPY"}
+				]
+			}]
+		}`
+		var buf bytes.Buffer
+		jw, err := NewJSONWriter(ctx, jsonSchema, &buf, WithNP(1), WithDataPageVersion(2))
+		require.NoError(t, err)
+		require.NoError(t, jw.Write(ctx, `{"v":{"k":1}}`))
+		require.NoError(t, jw.WriteStop(ctx))
+
+		pr, err := reader.NewParquetReader(ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()), nil, reader.WithNP(1))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
+		cols := pr.Footer.RowGroups[0].Columns
+		require.Len(t, cols, 2)
+		require.Equal(t, format.CompressionCodec_ZSTD, cols[0].MetaData.Codec)
+		require.Equal(t, format.CompressionCodec_SNAPPY, cols[1].MetaData.Codec)
+		require.Contains(t, cols[0].MetaData.Encodings, format.Encoding_DELTA_LENGTH_BYTE_ARRAY)
+		require.Contains(t, cols[1].MetaData.Encodings, format.Encoding_PLAIN)
+		rows, err := pr.ReadByNumber(ctx, 1)
+		require.NoError(t, err)
+		got, err := reader.ConvertToJSONFriendly(rows, pr.SchemaHandler)
+		require.NoError(t, err)
+		require.Equal(t, []any{map[string]any{"v": map[string]any{"k": int64(1)}}}, got)
 	})
 }

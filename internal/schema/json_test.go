@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/parquet-tools/parquet/format"
 )
 
 func TestNewSchemaHandlerFromJSON(t *testing.T) {
@@ -293,4 +295,24 @@ func requirePathsMatchInfos(t *testing.T, sh *SchemaHandler) {
 		require.NoError(t, err)
 		require.Equal(t, int32(idx), index)
 	}
+}
+
+func TestNewSchemaHandlerFromJSON_VariantPerChildCodecs(t *testing.T) {
+	sh, err := NewSchemaHandlerFromJSON(`{
+		"Tag": "name=root",
+		"Fields": [{
+			"Tag": "name=v, logicaltype=VARIANT",
+			"Fields": [
+				{"Tag": "name=metadata, type=BYTE_ARRAY, encoding=DELTA_LENGTH_BYTE_ARRAY, compression=ZSTD"},
+				{"Tag": "name=value, type=BYTE_ARRAY, encoding=PLAIN, compression=SNAPPY"}
+			]
+		}]
+	}`)
+	require.NoError(t, err)
+	require.Equal(t, "metadata", sh.infos[2].ExName)
+	require.Equal(t, format.Encoding_DELTA_LENGTH_BYTE_ARRAY, sh.infos[2].Encoding)
+	require.Equal(t, format.CompressionCodec_ZSTD, *sh.infos[2].CompressionCodec)
+	require.Equal(t, "value", sh.infos[3].ExName)
+	require.Equal(t, format.Encoding_PLAIN, sh.infos[3].Encoding)
+	require.Equal(t, format.CompressionCodec_SNAPPY, *sh.infos[3].CompressionCodec)
 }

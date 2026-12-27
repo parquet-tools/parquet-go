@@ -298,10 +298,9 @@ type Student struct {
 Fields without a `parquet` tag are not written. A type that contains itself through tagged fields makes the writer or reader constructor return an error naming the type, since its schema would never end. The error comes when the schema would expand the type again:
 
 - a struct reached again through a pointer, LIST, MAP or another struct;
-- a VARIANT struct with tagged fields, which become its columns;
 - a named slice such as `type Tree []Tree`, written as a LIST or REPEATED field.
 
-A type written whole as one VARIANT is not expanded, so it may contain itself. So may a struct that refers to itself only through untagged fields, such as a `Parent *Node` without a tag.
+A `type=VARIANT` field takes `any`, `parquet.Variant`, or an untagged Go struct, and is written whole rather than expanded, so it may contain itself. A struct with `parquet`-tagged fields is refused on a `type=VARIANT` field; to set different codecs or encodings on `metadata` and `value`, use a JSON schema that declares the `logicaltype=VARIANT` group with explicit `metadata` and `value` child fields. A struct that refers to itself only through untagged fields, such as a `Parent *Node` without a tag, is also accepted.
 
 A struct field is a group, and it keeps the `convertedtype` or `logicaltype` its tag names, as a JSON group does:
 
@@ -309,7 +308,7 @@ A struct field is a group, and it keeps the `convertedtype` or `logicaltype` its
 - Reading the file back into the same struct matches the levels by position.
 - An annotation that does not fit a group, such as `convertedtype=UTF8`, fails the schema. A reader drops it.
 
-An untagged embedded struct (or pointer to one) promotes its exported tagged fields into the enclosing struct's schema (not into a VARIANT struct). Promotion follows Go's visibility and shadowing rules: shadowed, ambiguous, and unexported promoted fields are omitted, while a tagged embedded struct stays a nested group.
+An untagged embedded struct (or pointer to one) promotes its exported tagged fields into the enclosing struct's schema. Promotion follows Go's visibility and shadowing rules: shadowed, ambiguous, and unexported promoted fields are omitted, while a tagged embedded struct stays a nested group.
 
 ### JSON Schema
 
@@ -1559,7 +1558,6 @@ go build -tags example ./all_types
 | [datapagev2](example/datapagev2) | Data Page V2 |
 | [date](example/date) | Date type |
 | [all_types](example/all_types) | Comprehensive type support |
-| [variant-fine-control](example/variant-fine-control) | VARIANT type fine control |
 | [dot_in_name](example/dot_in_name) | Dot in field name |
 | [keyvalue_metadata](example/keyvalue_metadata) | Key-value metadata |
 | [writer](example/writer) | `Writer[T]` over an `io.Writer` |
