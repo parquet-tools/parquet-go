@@ -64,8 +64,8 @@ func AssembleVariantObject(dict *VariantMetadataDict, base []byte, fields []Vari
 		return nil, fmt.Errorf("variant metadata dictionary is nil")
 	}
 	var baseFields []rawObjectField
-	// Treat an empty or VARIANT-null base as absent; reject any other non-object base.
-	if len(base) > 0 && (len(base) != 1 || base[0] != 0x00) {
+	// Treat an empty base as absent; reject any non-object base (including VARIANT null 0x00 per spec case 128).
+	if len(base) > 0 {
 		if base[0]&0x03 != variantBasicTypeObject {
 			return nil, fmt.Errorf("base VARIANT value is not an object")
 		}

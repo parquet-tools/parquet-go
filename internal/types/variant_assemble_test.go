@@ -178,22 +178,6 @@ func TestAssembleVariantObject(t *testing.T) {
 		require.Equal(t, map[string]any{"b": "override", "c": int32(3)}, decoded2)
 	})
 
-	t.Run("null_base_treated_as_absent", func(t *testing.T) {
-		meta := EncodeVariantMetadata([]string{"a"})
-		dict, err := ParseVariantMetadata(meta)
-		require.NoError(t, err)
-
-		got, err := AssembleVariantObject(dict, EncodeVariantNull(), []VariantField{{Name: "a", Value: EncodeVariantInt32(42)}}, map[string]struct{}{"a": {}})
-		require.NoError(t, err)
-		decoded, err := ConvertVariantValue(Variant{Metadata: meta, Value: got})
-		require.NoError(t, err)
-		require.Equal(t, map[string]any{"a": int32(42)}, decoded)
-
-		empty, err := AssembleVariantObject(dict, EncodeVariantNull(), nil, map[string]struct{}{"a": {}})
-		require.NoError(t, err)
-		require.Equal(t, []byte{0x02, 0x00, 0x00}, empty)
-	})
-
 	t.Run("unsorted_dictionary_orders_fields_by_utf8_name", func(t *testing.T) {
 		// Unsorted dictionary: 0="中", 1="b", 2="ä", 3="a".
 		// UTF-8 byte order: "a"(3) < "b"(1) < "ä"(2) < "中"(0).
@@ -330,8 +314,8 @@ func TestAssembleVariantObject(t *testing.T) {
 		_, err = AssembleVariantObject(dict, nil, []VariantField{{Name: "a", Value: nil}}, nil)
 		require.ErrorContains(t, err, "has empty VARIANT value")
 
-		// Non-object base values (scalar and array) are rejected.
-		for _, nonObj := range [][]byte{EncodeVariantInt32(7), EncodeVariantArray([][]byte{EncodeVariantInt32(1)})} {
+		// Non-object base values (VARIANT null, scalar, and array) are rejected.
+		for _, nonObj := range [][]byte{EncodeVariantNull(), EncodeVariantInt32(7), EncodeVariantArray([][]byte{EncodeVariantInt32(1)})} {
 			_, err = AssembleVariantObject(dict, nonObj, []VariantField{{Name: "a", Value: EncodeVariantInt32(1)}}, nil)
 			require.ErrorContains(t, err, "base VARIANT value is not an object")
 		}

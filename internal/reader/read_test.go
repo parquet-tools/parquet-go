@@ -1072,22 +1072,10 @@ func TestRead_ShreddedVariantCases(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &cases))
 
 	// Each case this reader still reads otherwise, with how. The spec lets readers assume valid
-	// data, so the conflicts other readers refuse are read instead.
+	// data, so primitive value/typed_value conflicts prefer typed_value instead of refusing.
 	differs := map[int]string{
-		2:   "an empty shredded array reads as [null]",
-		40:  "a value beside a shredded array element is read, not refused",
-		42:  "a value beside a shredded primitive is read, not refused",
-		43:  "a field shredded as a VARIANT null is dropped, and one the value repeats is kept",
-		45:  "a scalar or object kept in value beside a shredded array is wrapped in an array",
-		46:  "a field shredded as a VARIANT null is dropped",
-		87:  "a non-object value beside shredded fields is read, not refused",
-		125: "a field shredded as a VARIANT null is dropped",
-		126: "a DATE in a partially shredded object's value becomes a string",
-		128: "a non-object value beside an empty shredded object is read, not refused",
-		130: "an empty shredded object reads as a VARIANT null",
-		134: "a field shredded as a VARIANT null is dropped, and a DATE in the value becomes a string",
-		135: "a null shredded array reads as [null]",
-		136: "a nested shredded array is flattened, its empty inner array read as a null element",
+		40: "a value beside a shredded array element is read, not refused",
+		42: "a value beside a shredded primitive is read, not refused",
 	}
 	ctx := context.Background()
 	for _, c := range cases {
@@ -1112,7 +1100,7 @@ func TestRead_ShreddedVariantCases(t *testing.T) {
 						return
 					}
 					if c.ErrorMessage != "" {
-						require.ErrorContains(t, readErr, "is not a type a shredded VARIANT can use", c.ErrorMessage)
+						require.ErrorContains(t, readErr, expectedShreddedError(c.ErrorMessage), c.ErrorMessage)
 						return
 					}
 					require.NoError(t, readErr)
@@ -1120,6 +1108,145 @@ func TestRead_ShreddedVariantCases(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func expectedShreddedError(caseErr string) string {
+	if strings.HasPrefix(caseErr, "Unsupported shredded value type") {
+		return "is not a type a shredded VARIANT can use"
+	}
+	return "base VARIANT value is not an object"
+}
+
+func TestRead_ShreddedVariantBatchesAndParallel(t *testing.T) {
+	ctx := context.Background()
+	const dir = "../../build/testdata/shredded_variant"
+
+	// Exercise small batches and parallel row partitions on multi-row shredded fixture files.
+	for _, file := range []string{"case-045.parquet", "case-126.parquet", "case-134.parquet", "case-136.parquet"} {
+		t.Run(file, func(t *testing.T) {
+			path := filepath.Join(dir, file)
+			want, err := readShreddedVariants(ctx, path, false)
+			require.NoError(t, err)
+
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			for _, cfg := range []struct {
+				np    int64
+				batch int
+			}{{1, 1}, {1, 2}, {4, 1}, {4, 10}} {
+				pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), nil, WithNP(cfg.np))
+				require.NoError(t, err)
+				var got []any
+				for int64(len(got)) < pr.GetNumRows() {
+					n := min(cfg.batch, int(pr.GetNumRows())-len(got))
+					rows := make([]shreddedRow, n)
+					require.NoError(t, pr.Read(ctx, &rows))
+					for _, r := range rows {
+						if r.Var == nil {
+							got = append(got, nil)
+							continue
+						}
+						shape, err := variantShape(*r.Var)
+						require.NoError(t, err)
+						got = append(got, shape)
+					}
+				}
+				require.NoError(t, pr.ReadStop(ctx))
+				require.Equal(t, want, got, "np=%d batch=%d", cfg.np, cfg.batch)
+			}
+		})
+	}
+}
+
+func TestRead_ShreddedVariantMultiRowGroup(t *testing.T) {
+	ctx := context.Background()
+	type fieldA struct {
+		Value      *[]byte `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`
+		TypedValue *int64  `parquet:"name=typed_value, type=INT64, repetitiontype=OPTIONAL"`
+	}
+	type fieldB struct {
+		TypedValue *string `parquet:"name=typed_value, type=BYTE_ARRAY, convertedtype=UTF8, repetitiontype=OPTIONAL"`
+	}
+	type objTyped struct {
+		A fieldA `parquet:"name=a"`
+		B fieldB `parquet:"name=b"`
+	}
+	type shreddedObj struct {
+		Metadata   []byte    `parquet:"name=metadata, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
+		Value      *[]byte   `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`
+		TypedValue *objTyped `parquet:"name=typed_value"`
+	}
+	type fileRow struct {
+		ID  int32        `parquet:"name=id, type=INT32"`
+		Var *shreddedObj `parquet:"name=var"`
+	}
+
+	meta := types.EncodeVariantMetadata([]string{"a", "b", "c"})
+	baseC := types.EncodeVariantObject([]uint32{2}, [][]byte{types.EncodeVariantString("unshredded")})
+	nullBytes := types.EncodeVariantNull()
+	rowGroups := [][]fileRow{
+		{
+			{ID: 0, Var: &shreddedObj{Metadata: meta, Value: &baseC, TypedValue: &objTyped{A: fieldA{TypedValue: common.ToPtr(int64(10))}, B: fieldB{TypedValue: common.ToPtr("rg0")}}}},
+			{ID: 1, Var: nil},
+		},
+		{
+			{ID: 2, Var: &shreddedObj{Metadata: meta, TypedValue: &objTyped{}}},
+			{ID: 3, Var: &shreddedObj{Metadata: meta, TypedValue: &objTyped{A: fieldA{Value: &nullBytes}}}},
+		},
+		{
+			{ID: 4, Var: &shreddedObj{Metadata: meta, Value: common.ToPtr(types.EncodeVariantInt32(77))}},
+			{ID: 5, Var: &shreddedObj{Metadata: meta, Value: &baseC, TypedValue: &objTyped{B: fieldB{TypedValue: common.ToPtr("rg2")}}}},
+		},
+	}
+
+	var buf bytes.Buffer
+	pw, err := writer.NewParquetWriter(ctx, &buf, new(fileRow), writer.WithNP(1))
+	require.NoError(t, err)
+	for _, rg := range rowGroups {
+		for _, r := range rg {
+			require.NoError(t, pw.Write(ctx, r))
+		}
+		require.NoError(t, pw.Flush(ctx, true))
+	}
+	require.NoError(t, pw.WriteStop(ctx))
+	data := rewriteFooter(t, buf.Bytes(), markVariants("var"))
+
+	want := []any{
+		map[string]any{"a": int64(10), "b": "rg0", "c": "unshredded"},
+		nil,
+		map[string]any{},
+		map[string]any{"a": nil},
+		int32(77),
+		map[string]any{"b": "rg2", "c": "unshredded"},
+	}
+
+	type readRow struct {
+		ID  int32 `parquet:"name=id, type=INT32"`
+		Var *any  `parquet:"name=var, type=VARIANT"`
+	}
+	for _, cfg := range []struct {
+		np    int64
+		batch int
+	}{{1, 6}, {4, 6}, {1, 1}, {1, 2}, {4, 3}} {
+		pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), new(readRow), WithNP(cfg.np))
+		require.NoError(t, err)
+		require.Len(t, pr.Footer.RowGroups, 3)
+		var got []any
+		for len(got) < len(want) {
+			n := min(cfg.batch, len(want)-len(got))
+			batch := make([]readRow, n)
+			require.NoError(t, pr.Read(ctx, &batch))
+			for _, r := range batch {
+				if r.Var == nil {
+					got = append(got, nil)
+				} else {
+					got = append(got, *r.Var)
+				}
+			}
+		}
+		require.NoError(t, pr.ReadStop(ctx))
+		require.Equal(t, want, got, "np=%d batch=%d", cfg.np, cfg.batch)
 	}
 }
 
