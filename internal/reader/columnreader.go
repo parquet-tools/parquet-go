@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 
@@ -86,28 +87,50 @@ func (pr *ParquetReader) visitColumns(visit func(leaf int) error) (bool, error) 
 	if pr.np <= 1 || len(pr.ColumnBuffers) <= 1 {
 		return pr.visitColumnsInline(visit)
 	}
+	if err := pr.context().Err(); err != nil {
+		return false, err
+	}
 	g, ctx := errgroup.WithContext(pr.context())
-	slots := make(chan struct{}, min(pr.np, int64(len(pr.ColumnBuffers))))
-	started := false
+	workers := int(min(pr.np, int64(len(pr.ColumnBuffers))))
+	leaves := make(chan int, workers)
+	var started, skipped atomic.Bool
+	for range workers {
+		g.Go(func() error {
+			for leaf := range leaves {
+				if ctx.Err() != nil {
+					skipped.Store(true)
+					return nil
+				}
+				started.Store(true)
+				if err := visit(leaf); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
 	var dispatchErr error
 	for leaf := range pr.ColumnBuffers {
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-		}
 		if dispatchErr = ctx.Err(); dispatchErr != nil {
 			break
 		}
-		started = true
-		g.Go(func() error {
-			defer func() { <-slots }()
-			return visit(leaf)
-		})
+		select {
+		case leaves <- leaf:
+		case <-ctx.Done():
+			dispatchErr = ctx.Err()
+		}
+		if dispatchErr != nil {
+			break
+		}
 	}
+	close(leaves)
 	if err := g.Wait(); err != nil {
-		return started, pr.requireReset(err)
+		return started.Load(), pr.requireReset(err)
 	}
-	return started, dispatchErr
+	if dispatchErr == nil && skipped.Load() {
+		dispatchErr = pr.context().Err()
+	}
+	return started.Load(), dispatchErr
 }
 
 // visitColumnsInline is visitColumns on the calling goroutine, which spares a goroutine per column when one runs at a time.

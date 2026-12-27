@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 
@@ -595,6 +597,107 @@ func TestVisitColumnsRunsInlineWhenOneColumnRunsAtATime(t *testing.T) {
 			require.Equal(t, want, onCaller)
 		})
 	}
+
+	t.Run("bounded_worker_pool", func(t *testing.T) {
+		pr := newCancellationReader(t, WithNP(2))
+		for leaf := range 12 {
+			if _, ok := pr.ColumnBuffers[leaf]; !ok {
+				pr.ColumnBuffers[leaf] = &ColumnBufferType{}
+			}
+		}
+		var mu sync.Mutex
+		workers := map[string]struct{}{}
+		visits := map[int]int{}
+		var active atomic.Int32
+		bothActive := make(chan struct{})
+		var once sync.Once
+		started, err := pr.visitColumns(func(leaf int) error {
+			if active.Add(1) == 2 {
+				once.Do(func() { close(bothActive) })
+			}
+			<-bothActive
+			mu.Lock()
+			workers[goroutineID()] = struct{}{}
+			visits[leaf]++
+			mu.Unlock()
+			return nil
+		})
+		require.NoError(t, err)
+		require.True(t, started)
+		require.Len(t, workers, 2)
+		require.Len(t, visits, 12)
+		for leaf := range 12 {
+			require.Equal(t, 1, visits[leaf], "leaf %d", leaf)
+		}
+	})
+
+	t.Run("pool_cancel_during_dispatch", func(t *testing.T) {
+		pr := newCancellationReader(t, WithNP(2))
+		for leaf := range 10 {
+			if _, ok := pr.ColumnBuffers[leaf]; !ok {
+				pr.ColumnBuffers[leaf] = &ColumnBufferType{}
+			}
+		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			require.NoError(t, pr.setRowCursorContext(ctx))
+
+			release := make(chan struct{})
+			var visited atomic.Int32
+			done := make(chan struct{})
+			var started bool
+			var visitErr error
+			go func() {
+				defer close(done)
+				started, visitErr = pr.visitColumns(func(leaf int) error {
+					visited.Add(1)
+					<-release
+					return nil
+				})
+			}()
+			// Wait until both workers block on release and the dispatcher blocks in select on leaves.
+			synctest.Wait()
+			cancel()
+			close(release)
+			<-done
+			require.True(t, started)
+			require.ErrorIs(t, visitErr, context.Canceled)
+			require.False(t, pr.resetRequired)
+			require.Equal(t, int32(2), visited.Load())
+		})
+	})
+
+	t.Run("pool_cancel_buffered_leaf", func(t *testing.T) {
+		pr := newCancellationReader(t, WithNP(2))
+		require.Len(t, pr.ColumnBuffers, 3)
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			require.NoError(t, pr.setRowCursorContext(ctx))
+
+			release := make(chan struct{})
+			var visited atomic.Int32
+			done := make(chan struct{})
+			var started bool
+			var visitErr error
+			go func() {
+				defer close(done)
+				started, visitErr = pr.visitColumns(func(leaf int) error {
+					visited.Add(1)
+					<-release
+					return nil
+				})
+			}()
+			// Wait until both workers block on release, the third leaf is buffered, and the dispatcher waits in g.Wait().
+			synctest.Wait()
+			cancel()
+			close(release)
+			<-done
+			require.True(t, started)
+			require.ErrorIs(t, visitErr, context.Canceled)
+			require.False(t, pr.resetRequired)
+			require.Equal(t, int32(2), visited.Load())
+		})
+	})
 }
 
 func TestReadColumnResultsDoNotAliasLaterRows(t *testing.T) {
