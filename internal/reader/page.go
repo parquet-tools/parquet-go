@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -13,6 +14,9 @@ import (
 	"github.com/parquet-tools/parquet/internal/encryption"
 	"github.com/parquet-tools/parquet/internal/layout"
 )
+
+// pageHeaderReadBuffer covers a typical plaintext Thrift page header in one read.
+const pageHeaderReadBuffer = 1024
 
 // PageHeaderInfo contains metadata about a page extracted from its header
 type PageHeaderInfo struct {
@@ -78,12 +82,6 @@ func (p *positionTracker) Open() error {
 	return nil
 }
 
-// readPageHeader reads a page header at offset, decrypting a length-prefixed module if decryptor is
-// set, and returns its size on disk, including any 4-byte prefix.
-func readPageHeader(ctx context.Context, pFile io.ReadSeeker, offset int64, decryptor *layout.PageDecryptor, maxPageSize int64) (*format.PageHeader, int64, error) {
-	return readPageHeaderBounded(ctx, pFile, offset, -1, decryptor, maxPageSize)
-}
-
 // readPageHeaderBounded reads a page header at offset, capping reads to maxRead bytes when non-negative.
 func readPageHeaderBounded(ctx context.Context, pFile io.ReadSeeker, offset, maxRead int64, decryptor *layout.PageDecryptor, maxPageSize int64) (*format.PageHeader, int64, error) {
 	if _, err := pFile.Seek(offset, io.SeekStart); err != nil {
@@ -95,7 +93,13 @@ func readPageHeaderBounded(ctx context.Context, pFile io.ReadSeeker, offset, max
 	}
 
 	if decryptor == nil {
-		trackingTransport := &positionTracker{r: r, pos: offset}
+		// Buffer reads so compact Thrift decoding does not issue one Read per byte.
+		bufSize := pageHeaderReadBuffer
+		if maxRead >= 0 && maxRead < int64(bufSize) {
+			bufSize = int(maxRead)
+		}
+		br := bufio.NewReaderSize(r, bufSize)
+		trackingTransport := &positionTracker{r: br, pos: offset}
 		proto := thrift.NewTCompactProtocolConf(trackingTransport, nil)
 
 		pageHeader := format.NewPageHeader()

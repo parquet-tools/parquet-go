@@ -1403,7 +1403,7 @@ func TestReadPageHeaderEncryptedErrors(t *testing.T) {
 
 	t.Run("read module length fails", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := readPageHeader(context.Background(), bytes.NewReader(nil), 0, decryptor, layout.DefaultMaxPageSize)
+		_, _, err := readPageHeaderBounded(context.Background(), bytes.NewReader(nil), 0, -1, decryptor, layout.DefaultMaxPageSize)
 		require.ErrorContains(t, err, "read encrypted page header module")
 	})
 
@@ -1423,7 +1423,7 @@ func TestReadPageHeaderEncryptedErrors(t *testing.T) {
 		encoded, err := encryption.EncodeModule(mod)
 		require.NoError(t, err)
 
-		_, _, err = readPageHeader(context.Background(), bytes.NewReader(encoded), 0, decryptor, layout.DefaultMaxPageSize)
+		_, _, err = readPageHeaderBounded(context.Background(), bytes.NewReader(encoded), 0, -1, decryptor, layout.DefaultMaxPageSize)
 		require.ErrorContains(t, err, "decrypt page header")
 	})
 }

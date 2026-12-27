@@ -1,12 +1,19 @@
 package reader
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"os"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet/internal/pio"
+	"github.com/parquet-tools/parquet/internal/writer"
 )
 
 func TestGetAllPageHeaders(t *testing.T) {
@@ -267,4 +274,174 @@ func TestReadAllPageHeaders_ViaGetAllPageHeaders(t *testing.T) {
 	headers, err := pr.GetAllPageHeaders(context.Background(), 0, 0)
 	require.NoError(t, err)
 	require.NotEmpty(t, headers)
+}
+
+func TestPageInspectionBuffersHeaderReads(t *testing.T) {
+	data, err := os.ReadFile(dictPageFile)
+	require.NoError(t, err)
+	src := &countedReaderAt{Reader: bytes.NewReader(data), errAt: -1}
+	ctx := t.Context()
+	pr, err := NewParquetReader(ctx, src, int64(len(data)), new(TestPageRecord), WithNP(1), WithTailPrefetchSize(-1), WithReadCoalesceGap(-1))
+	require.NoError(t, err)
+	defer func() { _ = pr.ReadStop(ctx) }()
+
+	// Find a column with a dictionary page so all three inspection APIs run on it.
+	colIdx := -1
+	for i, c := range pr.Footer.RowGroups[0].Columns {
+		if c.MetaData != nil && c.MetaData.IsSetDictionaryPageOffset() {
+			colIdx = i
+			break
+		}
+	}
+	require.GreaterOrEqual(t, colIdx, 0)
+
+	before := src.calls.Load()
+	headers, err := pr.GetAllPageHeaders(ctx, 0, colIdx)
+	require.NoError(t, err)
+	require.NotEmpty(t, headers)
+	require.EqualValues(t, len(headers), src.calls.Load()-before, "GetAllPageHeaders should issue one ReadAt per page header")
+
+	before = src.calls.Load()
+	first, err := pr.GetFirstDataPageHeader(ctx, 0, colIdx)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	require.EqualValues(t, first.Index+1, src.calls.Load()-before, "GetFirstDataPageHeader should issue one ReadAt per scanned page header")
+
+	before = src.calls.Load()
+	vals, err := pr.ReadDictionaryPageValues(ctx, 0, colIdx)
+	require.NoError(t, err)
+	require.NotEmpty(t, vals)
+	require.EqualValues(t, 2, src.calls.Load()-before, "ReadDictionaryPageValues should issue one ReadAt for header and one for body")
+}
+
+type rangeRecordingReaderAt struct {
+	*bytes.Reader
+	mu     sync.Mutex
+	ranges []pio.ByteRange
+}
+
+func (r *rangeRecordingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	r.mu.Lock()
+	r.ranges = append(r.ranges, pio.ByteRange{Offset: off, Length: int64(len(p))})
+	r.mu.Unlock()
+	return r.Reader.ReadAt(p, off)
+}
+
+func (r *rangeRecordingReaderAt) reset() {
+	r.mu.Lock()
+	r.ranges = nil
+	r.mu.Unlock()
+}
+
+func TestPageInspectionBoundsAndLargeHeader(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("small_dictionary_chunk_does_not_read_past_chunk_end", func(t *testing.T) {
+		type row struct {
+			Tag   string `parquet:"name=tag, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN_DICTIONARY"`
+			Other string `parquet:"name=other, type=BYTE_ARRAY, convertedtype=UTF8"`
+		}
+		var buf bytes.Buffer
+		pw, err := writer.NewParquetWriter(ctx, &buf, new(row), writer.WithNP(1))
+		require.NoError(t, err)
+		for range 3 {
+			require.NoError(t, pw.Write(ctx, row{Tag: "a", Other: strings.Repeat("z", 2048)}))
+		}
+		require.NoError(t, pw.WriteStop(ctx))
+		data := buf.Bytes()
+
+		src := &rangeRecordingReaderAt{Reader: bytes.NewReader(data)}
+		pr, err := NewParquetReader(ctx, src, int64(len(data)), new(row), WithNP(1), WithTailPrefetchSize(-1), WithReadCoalesceGap(-1))
+		require.NoError(t, err)
+		defer func() { _ = pr.ReadStop(ctx) }()
+
+		md := pr.Footer.RowGroups[0].Columns[0].MetaData
+		require.True(t, md.IsSetDictionaryPageOffset())
+		chunkStart, chunkEnd, err := indexedChunkRange(md)
+		require.NoError(t, err)
+		require.Less(t, chunkEnd-chunkStart, int64(pageHeaderReadBuffer), "chunk must be smaller than the header read buffer")
+
+		assertWithinChunk := func(op string) {
+			t.Helper()
+			require.NotEmpty(t, src.ranges, op)
+			for _, rng := range src.ranges {
+				require.GreaterOrEqual(t, rng.Offset, chunkStart, "%s read before chunk start", op)
+				require.LessOrEqual(t, rng.Offset+rng.Length, chunkEnd, "%s read past chunk end", op)
+			}
+		}
+
+		src.reset()
+		headers, err := pr.GetAllPageHeaders(ctx, 0, 0)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(headers), 2)
+		assertWithinChunk("GetAllPageHeaders")
+
+		src.reset()
+		first, err := pr.GetFirstDataPageHeader(ctx, 0, 0)
+		require.NoError(t, err)
+		require.NotNil(t, first)
+		assertWithinChunk("GetFirstDataPageHeader")
+
+		src.reset()
+		vals, err := pr.ReadDictionaryPageValues(ctx, 0, 0)
+		require.NoError(t, err)
+		require.Equal(t, []any{"a"}, vals)
+		assertWithinChunk("ReadDictionaryPageValues")
+
+		// A dictionary body extending past chunkEnd fails instead of reading into the next column.
+		dictHeaderSize := headers[1].Offset - headers[0].Offset - int64(headers[0].CompressedSize)
+		require.Greater(t, headers[0].CompressedSize, int32(1))
+		origTotal := md.TotalCompressedSize
+		md.TotalCompressedSize = dictHeaderSize + 1
+		shortEnd := chunkStart + md.TotalCompressedSize
+		src.reset()
+		_, err = pr.ReadDictionaryPageValues(ctx, 0, 0)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.ErrorContains(t, err, "read page data")
+		for _, rng := range src.ranges {
+			require.GreaterOrEqual(t, rng.Offset, chunkStart)
+			require.LessOrEqual(t, rng.Offset+rng.Length, shortEnd)
+		}
+		md.TotalCompressedSize = origTotal
+
+		// A dictionary offset at or past chunkEnd is rejected before reading.
+		pastEnd := md.GetDataPageOffset() + md.GetTotalCompressedSize()
+		md.DictionaryPageOffset = &pastEnd
+		_, err = pr.ReadDictionaryPageValues(ctx, 0, 0)
+		require.ErrorContains(t, err, "extends past column chunk end")
+
+		_, _, err = readPageHeaderBounded(ctx, bytes.NewReader(nil), -1, 10, nil, 1024)
+		require.ErrorContains(t, err, "seek to page")
+	})
+
+	t.Run("header_larger_than_read_buffer", func(t *testing.T) {
+		type row struct {
+			Payload string `parquet:"name=payload, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN"`
+		}
+		// Large min/max statistics make each plaintext PageHeader exceed the 1 KiB buffer.
+		var buf bytes.Buffer
+		pw, err := writer.NewParquetWriter(ctx, &buf, new(row), writer.WithNP(1), writer.WithPageSize(1024))
+		require.NoError(t, err)
+		for i := range 3 {
+			val := strings.Repeat(string(rune('a'+i)), pageHeaderReadBuffer*2)
+			require.NoError(t, pw.Write(ctx, row{Payload: val}))
+		}
+		require.NoError(t, pw.WriteStop(ctx))
+		data := buf.Bytes()
+
+		pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), new(row), WithNP(1), WithTailPrefetchSize(-1), WithReadCoalesceGap(-1))
+		require.NoError(t, err)
+		defer func() { _ = pr.ReadStop(ctx) }()
+
+		headers, err := pr.GetAllPageHeaders(ctx, 0, 0)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(headers), 2)
+		// Confirm the first header actually spanned more than pageHeaderReadBuffer bytes.
+		require.Greater(t, headers[1].Offset-headers[0].Offset-int64(headers[0].CompressedSize), int64(pageHeaderReadBuffer))
+
+		first, err := pr.GetFirstDataPageHeader(ctx, 0, 0)
+		require.NoError(t, err)
+		require.Equal(t, headers[0].Offset, first.Offset)
+		require.Equal(t, headers[0].NumValues, first.NumValues)
+	})
 }
