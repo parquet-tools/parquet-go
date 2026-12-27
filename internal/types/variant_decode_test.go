@@ -902,7 +902,7 @@ func TestEmbeddedVariantScalarValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := Variant{src, EncodeVariantObject([]uint32{0}, [][]byte{tc.scalar})}
-			_, err := EncodeGoValueAsVariantWithMetadata(v, dst)
+			_, err := encodeGoValueAsVariantWithMetadata(v, dst)
 			require.ErrorContains(t, err, "decode embedded variant value")
 		})
 	}
@@ -911,7 +911,7 @@ func TestEmbeddedVariantScalarValidation(t *testing.T) {
 func TestDecodeVariantScalars(t *testing.T) {
 	metadata := EncodeVariantMetadata([]string{"d", "l"})
 	date := Variant{Value: []byte{0x2c, 0x42, 0x4e, 0x00, 0x00}}
-	value, err := EncodeGoValueAsVariantWithMetadata(map[string]any{"d": date, "l": []any{int32(7), "x"}}, metadata)
+	value, err := encodeGoValueAsVariantWithMetadata(map[string]any{"d": date, "l": []any{int32(7), "x"}}, metadata)
 	require.NoError(t, err)
 
 	got, err := DecodeVariantScalars(Variant{Metadata: metadata, Value: value})

@@ -12,12 +12,6 @@ import (
 	"github.com/parquet-tools/parquet/internal/cycle"
 )
 
-// EncodeGoValueAsVariant encodes nil, bool, signed integers, floats, string, []byte, []any or
-// json.Number as variant value bytes, as shredded reads do to turn typed_value into a variant.
-func EncodeGoValueAsVariant(v any) ([]byte, error) {
-	return encodeGoValue(new(cycle.Guard), v)
-}
-
 func encodeGoValue(g *cycle.Guard, v any) ([]byte, error) {
 	if v == nil {
 		return EncodeVariantNull(), nil
@@ -219,13 +213,6 @@ func (e *variantEncoder) encodeEmbeddedVariant(v Variant) ([]byte, error) {
 	return e.encode(value)
 }
 
-// EncodeGoValueAsVariantWithMetadata is EncodeGoValueAsVariant that also encodes map[string]any,
-// looking up its field names in the metadata dictionary.
-func EncodeGoValueAsVariantWithMetadata(v any, metadata []byte) ([]byte, error) {
-	enc := variantEncoder{metadata: metadata}
-	return enc.encode(v)
-}
-
 func (e *variantEncoder) encode(v any) ([]byte, error) {
 	if v == nil {
 		return EncodeVariantNull(), nil
@@ -274,8 +261,7 @@ func wrapUnlessCycle(err error, format string, args ...any) error {
 	return fmt.Errorf(format+": %w", append(args, err)...)
 }
 
-// AnyToVariant encodes [EncodeGoValueAsVariant]'s inputs, maps, structs and Variants, building the
-// dictionary from keys and exported field names; an embedded Variant brings its own metadata.
+// AnyToVariant encodes Go scalars, slices, maps, structs, and Variants, building the dictionary from keys and exported field names.
 func AnyToVariant(v any) (Variant, error) {
 	if v == nil {
 		return Variant{Metadata: []byte{0x01, 0x00, 0x00}, Value: EncodeVariantNull()}, nil
