@@ -15,14 +15,26 @@ import (
 
 // columnSchemaMapping indexes the original file leaves, by ordinal, by the reader leaves that read them.
 type columnSchemaMapping struct {
-	mu         sync.Mutex // concurrent bloom filter lookups may each start the match
-	requested  *schema.SchemaHandler
-	fileLeaves map[int32]int             // by reader element index
-	tiedLeaves map[int32][]int           // the file leaves that match a reader leaf equally closely
-	leafPaths  [][]*format.SchemaElement // each file leaf's elements below the root, by ordinal
+	mu              sync.Mutex // concurrent bloom filter lookups may each start the match
+	requested       *schema.SchemaHandler
+	fileLeaves      map[int32]int             // by reader element index
+	tiedLeaves      map[int32][]int           // the file leaves that match a reader leaf equally closely
+	leafPaths       [][]*format.SchemaElement // each file leaf's elements below the root, by ordinal
+	variantBindings map[int32]int32           // spliced reader VARIANT group -> file VARIANT group
+	bindingsFor     *schema.SchemaHandler
 	// positional maps a reader schema that names the same tree as the file by position, as a standalone
 	// buffer rebuilds the file's own handler.
 	positional bool
+}
+
+// swapVariantBindings installs group bindings for sh and returns the previous bindings for rollback.
+func (m *columnSchemaMapping) swapVariantBindings(sh *schema.SchemaHandler, bindings map[int32]int32) (*schema.SchemaHandler, map[int32]int32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prevSH, prevBindings := m.bindingsFor, m.variantBindings
+	m.bindingsFor, m.variantBindings = sh, bindings
+	m.requested = nil
+	return prevSH, prevBindings
 }
 
 func (m *columnSchemaMapping) validate(requested *schema.SchemaHandler, fileSchema func() *schema.SchemaHandler, index int32, caseInsensitive bool) error {
@@ -109,12 +121,32 @@ func (m *columnSchemaMapping) matchFileLeaves(requested *schema.SchemaHandler, f
 		}
 		return
 	}
+	// Spliced VARIANT groups bind their descendant leaves directly to the matched file VARIANT group.
+	boundLeaves := make(map[int32]int)
+	boundFileLeaves := make(map[int]bool)
+	if m.bindingsFor == requested {
+		reqLeaves := schema.Leaves(requested)
+		for reqGroup, fileGroup := range m.variantBindings {
+			reqFirst, reqEnd := schema.LeafRange(requested, reqGroup)
+			fileFirst, _ := schema.LeafRange(file, fileGroup)
+			for i := range reqEnd - reqFirst {
+				boundLeaves[reqLeaves[reqFirst+i]] = fileFirst + i
+				boundFileLeaves[fileFirst+i] = true
+			}
+		}
+	}
 	resolver := newColumnResolver(requested, fileSchema, caseInsensitive)
 	best := make(map[int32]candidate, len(m.leafPaths))
 	m.tiedLeaves = make(map[int32][]int)
 	for i, elements := range m.leafPaths {
+		if boundFileLeaves[i] {
+			continue
+		}
 		index, match := resolver.resolve(elementNames(elements))
 		if match == matchNone {
+			continue
+		}
+		if _, bound := boundLeaves[index]; bound {
 			continue
 		}
 		switch prev, found := best[index]; {
@@ -128,11 +160,14 @@ func (m *columnSchemaMapping) matchFileLeaves(requested *schema.SchemaHandler, f
 			m.tiedLeaves[index] = append(m.tiedLeaves[index], i)
 		}
 	}
-	m.fileLeaves = make(map[int32]int, len(best))
+	m.fileLeaves = make(map[int32]int, len(best)+len(boundLeaves))
 	for index, c := range best {
 		if _, tied := m.tiedLeaves[index]; !tied {
 			m.fileLeaves[index] = c.leaf
 		}
+	}
+	for index, leaf := range boundLeaves {
+		m.fileLeaves[index] = leaf
 	}
 }
 
