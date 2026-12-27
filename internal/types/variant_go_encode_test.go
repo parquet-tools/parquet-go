@@ -867,3 +867,37 @@ func TestVariantCycleDetection(t *testing.T) {
 		require.Equal(t, EncodeVariantNull(), b)
 	})
 }
+
+func nestedVariantPayload() map[string]any {
+	items := make([]any, 256)
+	for i := range items {
+		items[i] = map[string]any{
+			"id":    int64(i),
+			"label": "entry",
+			"nested": map[string]any{
+				"active": true,
+				"score":  float64(i) * 1.5,
+			},
+		}
+	}
+	return map[string]any{"items": items, "count": int64(len(items))}
+}
+
+func BenchmarkAnyToVariantNestedObjects(b *testing.B) {
+	payload := nestedVariantPayload()
+	for b.Loop() {
+		if _, err := AnyToVariant(payload); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkEncodeGoValueAsVariantWithMetadataNestedObjects(b *testing.B) {
+	payload := nestedVariantPayload()
+	meta, _ := EncodeVariantMetadataSorted([]string{"items", "count", "id", "label", "nested", "active", "score"})
+	for b.Loop() {
+		if _, err := EncodeGoValueAsVariantWithMetadata(payload, meta); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
