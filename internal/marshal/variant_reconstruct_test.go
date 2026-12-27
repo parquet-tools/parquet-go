@@ -68,7 +68,7 @@ func shreddedVarSchema(t testing.TB) *schema.SchemaHandler {
 
 func TestNewVariantReconstructor(t *testing.T) {
 	sh := shreddedVarSchema(t)
-	info := &schema.VariantSchemaInfo{MetadataIdx: 2, ValueIdx: 3, TypedValueIdxs: []int32{4}, IsShredded: true}
+	info := &schema.VariantSchemaInfo{MetadataIdx: 2, ValueIdx: 3, TypedValueIdx: 4, IsShredded: true}
 	tables, _, _ := leafTables(t, sh, map[string]*layout.Table{
 		"var.metadata":    column([]any{[]byte{0x01, 0x00, 0x00}}, []int32{0}, []int32{1}),
 		"var.value":       column([]any{[]byte{0x00}}, []int32{0}, []int32{2}),
@@ -202,7 +202,7 @@ func TestVariantReconstructor_Reconstruct(t *testing.T) {
 			check: func(t *testing.T, v types.Variant) { require.NotNil(t, v.Value) },
 		},
 		"with_typed_value": {
-			info: &schema.VariantSchemaInfo{MetadataIdx: 2, ValueIdx: -1, TypedValueIdxs: []int32{4}, IsShredded: true},
+			info: &schema.VariantSchemaInfo{MetadataIdx: 2, ValueIdx: -1, TypedValueIdx: 4, IsShredded: true},
 			columns: map[string]*layout.Table{
 				"var.metadata":    column([]any{[]byte{0x01, 0x00, 0x00}}, []int32{0}, []int32{1}),
 				"var.typed_value": column([]any{int32(12345)}, []int32{0}, []int32{2}),
@@ -243,23 +243,24 @@ func TestVariantReconstructor_Recursive(t *testing.T) {
 	// Var is a VARIANT shredded into Metadata and TypedValue.A, itself shredded into Metadata and Value.
 	metadata := types.EncodeVariantMetadata([]string{"A"})
 	req := format.FieldRepetitionType_REQUIRED
+	opt := format.FieldRepetitionType_OPTIONAL
 	ba := format.Type_BYTE_ARRAY
 	sh, err := schema.NewSchemaHandlerFromSchemaList([]*format.SchemaElement{
 		{Name: common.ParGoRootInName, NumChildren: common.ToPtr(int32(1))},
 		{Name: "Var", RepetitionType: &req, NumChildren: common.ToPtr(int32(3)), LogicalType: &format.LogicalType{VARIANT: format.NewVariantType()}},
-		{Name: "Metadata", RepetitionType: &req, Type: &ba},
-		{Name: "Value", RepetitionType: &req, Type: &ba},
-		{Name: "TypedValue", RepetitionType: &req, NumChildren: common.ToPtr(int32(1))},
-		{Name: "A", RepetitionType: &req, NumChildren: common.ToPtr(int32(2))},
-		{Name: "Metadata", RepetitionType: &req, Type: &ba},
-		{Name: "Value", RepetitionType: &req, Type: &ba},
+		{Name: "metadata", RepetitionType: &req, Type: &ba},
+		{Name: "value", RepetitionType: &opt, Type: &ba},
+		{Name: "typed_value", RepetitionType: &opt, NumChildren: common.ToPtr(int32(1))},
+		{Name: "A", RepetitionType: &opt, NumChildren: common.ToPtr(int32(2))},
+		{Name: "metadata", RepetitionType: &req, Type: &ba},
+		{Name: "value", RepetitionType: &opt, Type: &ba},
 	})
 	require.NoError(t, err)
 	tables, bgn, end := leafTables(t, sh, map[string]*layout.Table{
-		"Var.Metadata":              column([]any{metadata}, []int32{0}, []int32{1}),
-		"Var.Value":                 column([]any{nil}, []int32{0}, []int32{0}),
-		"Var.TypedValue.A.Metadata": column([]any{metadata}, []int32{0}, []int32{1}),
-		"Var.TypedValue.A.Value":    column([]any{types.EncodeVariantInt8(123)}, []int32{0}, []int32{1}),
+		"Var.metadata":               column([]any{metadata}, []int32{0}, []int32{0}),
+		"Var.value":                  column([]any{nil}, []int32{0}, []int32{0}),
+		"Var.typed_value.A.metadata": column([]any{metadata}, []int32{0}, []int32{2}),
+		"Var.typed_value.A.value":    column([]any{types.EncodeVariantInt8(123)}, []int32{0}, []int32{3}),
 	})
 
 	v, err := reconstructorAt(t, sh, "Var", tables).Reconstruct(0, bgn, end)

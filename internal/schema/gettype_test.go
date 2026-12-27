@@ -1558,24 +1558,33 @@ func TestIsValidVariantSchema(t *testing.T) {
 		require.False(t, sh.isValidVariantSchema(idx, children[:1]))
 	})
 
-	t.Run("extra children are allowed (for shredding)", func(t *testing.T) {
+	t.Run("unknown extra child rejected", func(t *testing.T) {
 		sh, idx, children := createVariantSchema()
-		// Pass three children (add a fake one that exists in schema list if possible, or just one that is skipped)
-		require.True(t, sh.isValidVariantSchema(idx, append(children, 0)))
+		require.False(t, sh.isValidVariantSchema(idx, append(children, 0)))
 	})
 
 	t.Run("wrong Metadata child name", func(t *testing.T) {
 		sh, idx, children := createVariantSchema()
-		// Change the Metadata child name
-		sh.infos[children[0]].InName = "WrongName"
+		sh.infos[children[0]].ExName = "wrong_name"
 		require.False(t, sh.isValidVariantSchema(idx, children))
 	})
 
 	t.Run("wrong Value child name", func(t *testing.T) {
 		sh, idx, children := createVariantSchema()
-		// Change the Value child name
-		sh.infos[children[1]].InName = "WrongName"
+		sh.infos[children[1]].ExName = "wrong_name"
 		require.False(t, sh.isValidVariantSchema(idx, children))
+	})
+
+	t.Run("uppercase child names rejected", func(t *testing.T) {
+		sh, idx, children := createVariantSchema()
+		sh.infos[children[0]].ExName = "Metadata"
+		require.False(t, sh.isValidVariantSchema(idx, children))
+	})
+
+	t.Run("duplicate metadata or value rejected", func(t *testing.T) {
+		sh, idx, children := createVariantSchema()
+		require.False(t, sh.isValidVariantSchema(idx, []int32{children[0], children[0], children[1]}))
+		require.False(t, sh.isValidVariantSchema(idx, []int32{children[0], children[1], children[1]}))
 	})
 
 	t.Run("wrong Metadata child type", func(t *testing.T) {
@@ -1643,124 +1652,23 @@ func TestIsValidVariantSchema(t *testing.T) {
 }
 
 func TestShreddedVariantSchema(t *testing.T) {
-	// Test that shredded variant schemas (with typed_value) are recognized
+	requiredRep := format.FieldRepetitionType_REQUIRED
+	optionalRep := format.FieldRepetitionType_OPTIONAL
+	byteArrayType := format.Type_BYTE_ARRAY
+	int32Type := format.Type_INT32
+	variantLT := func() *format.LogicalType {
+		lt := format.NewLogicalType()
+		lt.VARIANT = format.NewVariantType()
+		return lt
+	}
 
 	t.Run("valid shredded variant schema with typed_value", func(t *testing.T) {
-		// Create a manual schema with metadata + value (optional) + typed_value
-		requiredRep := format.FieldRepetitionType_REQUIRED
-		optionalRep := format.FieldRepetitionType_OPTIONAL
-		byteArrayType := format.Type_BYTE_ARRAY
-		int32Type := format.Type_INT32
-		variantLogicalType := format.NewLogicalType()
-		variantLogicalType.VARIANT = format.NewVariantType()
-
 		schemas := []*format.SchemaElement{
-			{Name: "Root", NumChildren: ptr(int32(1))},
-			{Name: "V", NumChildren: ptr(int32(3)), RepetitionType: &requiredRep, LogicalType: variantLogicalType},
-			{Name: "Metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
-			{Name: "Value", Type: &byteArrayType, RepetitionType: &optionalRep},
-			{Name: "Typed_value", Type: &int32Type, RepetitionType: &optionalRep},
-		}
-
-		sh := newSchemaHandlerFromSchemaList(schemas)
-		sh.childrenMap = sh.buildChildrenMap()
-
-		// Variant is at index 1
-		idx := int32(1)
-		children := sh.childrenMap[1] // Get children from map
-
-		// Should be valid
-		require.True(t, sh.isValidVariantSchema(idx, children), "Shredded variant schema should be valid")
-
-		// Get schema info
-		info := sh.getVariantSchemaInfo(idx, children)
-		require.NotNil(t, info, "Should get variant schema info")
-		require.True(t, info.IsShredded, "Should be marked as shredded")
-		require.Equal(t, int32(2), info.MetadataIdx, "Metadata index should be 2")
-		require.Equal(t, int32(3), info.ValueIdx, "Value index should be 3")
-		require.Len(t, info.TypedValueIdxs, 1, "Should have one typed_value")
-		require.Equal(t, int32(4), info.TypedValueIdxs[0], "Typed value index should be 4")
-	})
-
-	t.Run("valid shredded variant without value column", func(t *testing.T) {
-		// Create a schema with only metadata + typed_value (no value column)
-		requiredRep := format.FieldRepetitionType_REQUIRED
-		optionalRep := format.FieldRepetitionType_OPTIONAL
-		byteArrayType := format.Type_BYTE_ARRAY
-		int32Type := format.Type_INT32
-		variantLogicalType := format.NewLogicalType()
-		variantLogicalType.VARIANT = format.NewVariantType()
-
-		schemas := []*format.SchemaElement{
-			{Name: "Root", NumChildren: ptr(int32(1))},
-			{Name: "V", NumChildren: ptr(int32(2)), RepetitionType: &requiredRep, LogicalType: variantLogicalType},
-			{Name: "Metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
-			{Name: "Typed_value", Type: &int32Type, RepetitionType: &optionalRep},
-		}
-
-		sh := newSchemaHandlerFromSchemaList(schemas)
-		sh.childrenMap = sh.buildChildrenMap()
-
-		idx := int32(1)
-		children := sh.childrenMap[1]
-
-		require.True(t, sh.isValidVariantSchema(idx, children), "Variant with only metadata+typed_value should be valid")
-
-		info := sh.getVariantSchemaInfo(idx, children)
-		require.NotNil(t, info, "Should get variant schema info")
-		require.True(t, info.IsShredded, "Should be marked as shredded")
-		require.Equal(t, int32(-1), info.ValueIdx, "Value index should be -1 when absent")
-		require.Len(t, info.TypedValueIdxs, 1, "Should have one typed_value")
-	})
-
-	t.Run("typed_value must be OPTIONAL", func(t *testing.T) {
-		// typed_value with REQUIRED repetition should be invalid
-		requiredRep := format.FieldRepetitionType_REQUIRED
-		optionalRep := format.FieldRepetitionType_OPTIONAL
-		byteArrayType := format.Type_BYTE_ARRAY
-		int32Type := format.Type_INT32
-		variantLogicalType := format.NewLogicalType()
-		variantLogicalType.VARIANT = format.NewVariantType()
-
-		schemas := []*format.SchemaElement{
-			{Name: "Root", NumChildren: ptr(int32(1))},
-			{Name: "V", NumChildren: ptr(int32(3)), RepetitionType: &requiredRep, LogicalType: variantLogicalType},
-			{Name: "Metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
-			{Name: "Value", Type: &byteArrayType, RepetitionType: &optionalRep},
-			{Name: "Typed_value", Type: &int32Type, RepetitionType: &requiredRep}, // REQUIRED - invalid
-		}
-
-		sh := newSchemaHandlerFromSchemaList(schemas)
-		sh.childrenMap = sh.buildChildrenMap()
-
-		idx := int32(1)
-		children := sh.childrenMap[1]
-
-		// Still valid because it has value column (typed_value with wrong repetition is just ignored)
-		require.True(t, sh.isValidVariantSchema(idx, children))
-
-		// But typed_value should not be in the info
-		info := sh.getVariantSchemaInfo(idx, children)
-		require.NotNil(t, info)
-		require.Len(t, info.TypedValueIdxs, 0, "REQUIRED typed_value should not be included")
-	})
-
-	t.Run("non_standard_optional_field_treated_as_shredded", func(t *testing.T) {
-		// A child that is not Metadata/Value/Typed_value but is OPTIONAL
-		// hits the else branch in getVariantSchemaInfo.
-		requiredRep := format.FieldRepetitionType_REQUIRED
-		optionalRep := format.FieldRepetitionType_OPTIONAL
-		byteArrayType := format.Type_BYTE_ARRAY
-		int32Type := format.Type_INT32
-		variantLT := format.NewLogicalType()
-		variantLT.VARIANT = format.NewVariantType()
-
-		schemas := []*format.SchemaElement{
-			{Name: "Root", NumChildren: ptr(int32(1))},
-			{Name: "V", NumChildren: ptr(int32(3)), RepetitionType: &requiredRep, LogicalType: variantLT},
-			{Name: "Metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
-			{Name: "Value", Type: &byteArrayType, RepetitionType: &requiredRep},
-			{Name: "custom_shard", Type: &int32Type, RepetitionType: &optionalRep},
+			{Name: "root", NumChildren: ptr(int32(1))},
+			{Name: "v", NumChildren: ptr(int32(3)), RepetitionType: &requiredRep, LogicalType: variantLT()},
+			{Name: "metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
+			{Name: "value", Type: &byteArrayType, RepetitionType: &optionalRep},
+			{Name: "typed_value", Type: &int32Type, RepetitionType: &optionalRep},
 		}
 		sh := newSchemaHandlerFromSchemaList(schemas)
 		sh.childrenMap = sh.buildChildrenMap()
@@ -1768,7 +1676,82 @@ func TestShreddedVariantSchema(t *testing.T) {
 		info := sh.getVariantSchemaInfo(1, sh.childrenMap[1])
 		require.NotNil(t, info)
 		require.True(t, info.IsShredded)
-		require.Len(t, info.TypedValueIdxs, 1)
+		require.Equal(t, int32(2), info.MetadataIdx)
+		require.Equal(t, int32(3), info.ValueIdx)
+		require.Equal(t, int32(4), info.TypedValueIdx)
+	})
+
+	t.Run("valid shredded variant without value column", func(t *testing.T) {
+		schemas := []*format.SchemaElement{
+			{Name: "root", NumChildren: ptr(int32(1))},
+			{Name: "v", NumChildren: ptr(int32(2)), RepetitionType: &requiredRep, LogicalType: variantLT()},
+			{Name: "metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
+			{Name: "typed_value", Type: &int32Type, RepetitionType: &optionalRep},
+		}
+		sh := newSchemaHandlerFromSchemaList(schemas)
+		sh.childrenMap = sh.buildChildrenMap()
+
+		info := sh.getVariantSchemaInfo(1, sh.childrenMap[1])
+		require.NotNil(t, info)
+		require.True(t, info.IsShredded)
+		require.Equal(t, int32(-1), info.ValueIdx)
+		require.Equal(t, int32(3), info.TypedValueIdx)
+	})
+
+	t.Run("typed_value must be OPTIONAL", func(t *testing.T) {
+		schemas := []*format.SchemaElement{
+			{Name: "root", NumChildren: ptr(int32(1))},
+			{Name: "v", NumChildren: ptr(int32(3)), RepetitionType: &requiredRep, LogicalType: variantLT()},
+			{Name: "metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
+			{Name: "value", Type: &byteArrayType, RepetitionType: &optionalRep},
+			{Name: "typed_value", Type: &int32Type, RepetitionType: &requiredRep},
+		}
+		sh := newSchemaHandlerFromSchemaList(schemas)
+		sh.childrenMap = sh.buildChildrenMap()
+
+		require.Nil(t, sh.getVariantSchemaInfo(1, sh.childrenMap[1]))
+	})
+
+	t.Run("duplicate typed_value rejected", func(t *testing.T) {
+		schemas := []*format.SchemaElement{
+			{Name: "root", NumChildren: ptr(int32(1))},
+			{Name: "v", NumChildren: ptr(int32(3)), RepetitionType: &requiredRep, LogicalType: variantLT()},
+			{Name: "metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
+			{Name: "typed_value", Type: &int32Type, RepetitionType: &optionalRep},
+			{Name: "typed_value", Type: &int32Type, RepetitionType: &optionalRep},
+		}
+		sh := newSchemaHandlerFromSchemaList(schemas)
+		sh.childrenMap = sh.buildChildrenMap()
+
+		require.Nil(t, sh.getVariantSchemaInfo(1, sh.childrenMap[1]))
+	})
+
+	t.Run("unknown child rejected", func(t *testing.T) {
+		schemas := []*format.SchemaElement{
+			{Name: "root", NumChildren: ptr(int32(1))},
+			{Name: "v", NumChildren: ptr(int32(3)), RepetitionType: &requiredRep, LogicalType: variantLT()},
+			{Name: "metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
+			{Name: "value", Type: &byteArrayType, RepetitionType: &requiredRep},
+			{Name: "custom_shard", Type: &int32Type, RepetitionType: &optionalRep},
+		}
+		sh := newSchemaHandlerFromSchemaList(schemas)
+		sh.childrenMap = sh.buildChildrenMap()
+
+		require.Nil(t, sh.getVariantSchemaInfo(1, sh.childrenMap[1]))
+	})
+
+	t.Run("typed_value with capitalized sibling rejected", func(t *testing.T) {
+		schemas := []*format.SchemaElement{
+			{Name: "root", NumChildren: ptr(int32(1))},
+			{Name: "v", NumChildren: ptr(int32(3)), RepetitionType: &requiredRep, LogicalType: variantLT()},
+			{Name: "metadata", Type: &byteArrayType, RepetitionType: &requiredRep},
+			{Name: "typed_value", Type: &int32Type, RepetitionType: &optionalRep},
+			{Name: "TypedValue", Type: &int32Type, RepetitionType: &optionalRep},
+		}
+		sh := newSchemaHandlerFromSchemaList(schemas)
+		sh.childrenMap = sh.buildChildrenMap()
+
+		require.Nil(t, sh.getVariantSchemaInfo(1, sh.childrenMap[1]))
 	})
 }
 
@@ -1779,18 +1762,13 @@ func TestGetVariantSchemaInfo(t *testing.T) {
 		}))
 		require.NoError(t, err)
 
-		// Build children map
 		sh.childrenMap = sh.buildChildrenMap()
+		info := sh.getVariantSchemaInfo(1, sh.childrenMap[1])
 
-		// Get info for the variant at index 1
-		idx := int32(1)
-		children := sh.childrenMap[1]
-		info := sh.getVariantSchemaInfo(idx, children)
-
-		require.NotNil(t, info, "Should find variant schema info")
-		require.False(t, info.IsShredded, "Unshredded variant should not be marked as shredded")
-		require.Empty(t, info.TypedValueIdxs, "Should have no typed_value columns")
-		require.True(t, info.ValueIdx >= 0, "Should have a value index")
+		require.NotNil(t, info)
+		require.False(t, info.IsShredded)
+		require.Equal(t, int32(-1), info.TypedValueIdx)
+		require.True(t, info.ValueIdx >= 0)
 	})
 
 	t.Run("invalid schema returns nil", func(t *testing.T) {
