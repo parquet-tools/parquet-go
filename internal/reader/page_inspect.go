@@ -91,11 +91,18 @@ func (pr *ParquetReader) ReadDictionaryPageValues(ctx context.Context, rgIndex, 
 	}
 
 	offset := column.MetaData.GetDictionaryPageOffset()
-	contextFile, err := pio.NewSectionReader(ctx, pr.readerAt(), 0, pr.fileSize)
+	_, chunkEnd, err := indexedChunkRange(column.MetaData)
+	if err != nil {
+		return nil, fmt.Errorf("read page header: %w", err)
+	}
+	if offset >= chunkEnd {
+		return nil, fmt.Errorf("read page header: dictionary page offset %d extends past column chunk end %d", offset, chunkEnd)
+	}
+	contextFile, err := pio.NewSectionReader(ctx, pr.readerAt(), 0, min(chunkEnd, pr.fileSize))
 	if err != nil {
 		return nil, err
 	}
-	pageHeader, headerSize, err := readPageHeader(ctx, contextFile, offset, decryptor, pr.resolvedMaxPageSize())
+	pageHeader, headerSize, err := readPageHeaderBounded(ctx, contextFile, offset, chunkEnd-offset, decryptor, pr.resolvedMaxPageSize())
 	if err != nil {
 		return nil, fmt.Errorf("read page header: %w", err)
 	}
