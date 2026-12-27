@@ -31,9 +31,7 @@ type unmarshalState struct {
 	mapRecordsStack   []reflect.Value
 	sliceRecords      map[any]*SliceRecord
 	sliceRecordsStack []reflect.Value
-	prevType          reflect.Type
-	prevFieldName     string
-	prevFieldIndex    []int
+	fields            []structFieldCache
 	prevSlicePo       any
 	prevSliceRecord   *SliceRecord
 }
@@ -42,6 +40,11 @@ type unmarshalState struct {
 // reflect.Value or uintptr, compares by identity and type and keeps it alive.
 func valueIdentity(v reflect.Value) any {
 	return v.Addr().Interface()
+}
+
+type structFieldCache struct {
+	typ   reflect.Type
+	index []int
 }
 
 type tableContext struct {
@@ -161,6 +164,12 @@ func (s *unmarshalState) processTable(root reflect.Value, index int32, table *la
 	if err != nil {
 		return fmt.Errorf("build table context for %s: %w", schema.Display(s.schemaHandler, index), err)
 	}
+	if cap(s.fields) < len(tc.path) {
+		s.fields = make([]structFieldCache, len(tc.path))
+	} else {
+		s.fields = s.fields[:len(tc.path)]
+		clear(s.fields)
+	}
 
 	for _, rc := range s.sliceRecords {
 		rc.Index = -1
@@ -169,9 +178,6 @@ func (s *unmarshalState) processTable(root reflect.Value, index int32, table *la
 		rc.Index = -1
 	}
 
-	s.prevType = nil
-	s.prevFieldName = ""
-	s.prevFieldIndex = nil
 	s.prevSlicePo = nil
 	s.prevSliceRecord = nil
 

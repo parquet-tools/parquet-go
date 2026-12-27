@@ -140,18 +140,23 @@ func (s *unmarshalState) handleStruct(po reflect.Value, tc *tableContext, index 
 		return po, index, true, nil
 	}
 	name := tc.path[index]
-	if s.prevType != poType || name != s.prevFieldName {
-		s.prevType = poType
-		s.prevFieldName = name
+	fieldIdx := s.fields[index].index
+	if s.fields[index].typ != poType {
 		f, ok := poType.FieldByName(name)
 		if !ok {
 			return po, index, false, fmt.Errorf("field %q not found in struct type %v", name, poType)
 		}
-		s.prevFieldIndex = f.Index
+		fieldIdx = f.Index
+		s.fields[index] = structFieldCache{typ: poType, index: fieldIdx}
 	}
-	po, err := fieldByIndex(po, s.prevFieldIndex, true)
-	if err != nil {
-		return po, index, false, fmt.Errorf("field %q: %w", name, err)
+	var err error
+	if len(fieldIdx) == 1 {
+		po = po.Field(fieldIdx[0])
+	} else {
+		po, err = fieldByIndex(po, fieldIdx, true)
+		if err != nil {
+			return po, index, false, fmt.Errorf("field %q: %w", name, err)
+		}
 	}
 	if !po.IsValid() {
 		return po, index, false, fmt.Errorf("field access resulted in invalid value for field %q", name)
