@@ -400,10 +400,10 @@ func TestConvertToJSONFriendlyKeyOnlyMap(t *testing.T) {
 			Entries []entry `json:"entries"`
 		} `json:"m"`
 	}{}
-	stale.Infos[3] = nil
+	schema.Infos(stale)[3] = nil
 	_, err = ConvertToJSONFriendly(staleRow, stale)
 	require.ErrorContains(t, err, `schema handler is inconsistent: the key of MAP m, element 3, has no path`)
-	stale.Infos = stale.Infos[:3]
+	schema.SetInfos(stale, schema.Infos(stale)[:3])
 	_, err = ConvertToJSONFriendly(staleRow, stale)
 	require.ErrorContains(t, err, `schema handler is inconsistent: 4 elements and 3 tags, indexed for 4`)
 
@@ -829,8 +829,8 @@ func TestConvertToJSONFriendly_NonDefaultRootName(t *testing.T) {
 	require.NoError(t, err)
 
 	// Change the root name to test non-default scenario
-	customRootSchema.Infos[0].InName = "Custom_Root"
-	customRootSchema.Infos[0].ExName = "custom_root"
+	schema.Infos(customRootSchema)[0].InName = "Custom_Root"
+	schema.Infos(customRootSchema)[0].ExName = "custom_root"
 
 	require.Equal(t, "Custom_Root", customRootSchema.GetRootInName())
 
@@ -998,7 +998,7 @@ func TestConvertToJSONFriendly_LegacyRepeated(t *testing.T) {
 func renameSchemaRoot(t *testing.T, sh *schema.SchemaHandler, inName, exName string) {
 	t.Helper()
 
-	sh.Infos[0].InName, sh.Infos[0].ExName = inName, exName
+	schema.Infos(sh)[0].InName, schema.Infos(sh)[0].ExName = inName, exName
 	require.Equal(t, inName, sh.GetRootInName())
 }
 

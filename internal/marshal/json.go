@@ -104,7 +104,7 @@ func marshalJSONStruct(node *jsonNode, res []*layout.Table, schemaHandler *schem
 	base := len(stack)
 	// Each field takes the property of its file name, so properties the schema leaves out are ignored.
 	for _, childIdx := range schema.Children(schemaHandler, node.Index) {
-		value, ok := object[schemaHandler.Infos[childIdx].ExName]
+		value, ok := object[schema.Infos(schemaHandler)[childIdx].ExName]
 		if !ok {
 			// A missing REQUIRED field fails rather than becoming an empty LIST, MAP or group.
 			if schemaHandler.SchemaElements[childIdx].GetRepetitionType() == format.FieldRepetitionType_REQUIRED {

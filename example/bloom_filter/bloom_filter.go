@@ -61,12 +61,13 @@ func main() {
 	// lookup below reads the filter header alone to report the bitset size.
 	fmt.Println("\nDetected Bloom Filters:")
 	// The reader keeps the file's schema, so its leaves follow the column chunks of each row group.
-	leaves := pr.Schema().Leaves()
+	sh := pr.Schema()
+	leaves := sh.Leaves()
 	for rowGroupIndex, rowGroup := range pr.Footer().GetRowGroups() {
 		for chunkIndex, columnChunk := range rowGroup.GetColumns() {
 			metaData := columnChunk.GetMetaData()
 			index := leaves[chunkIndex]
-			column := pr.Schema().Path(index)
+			column := sh.Path(index)
 			if !metaData.IsSetBloomFilterOffset() {
 				fmt.Printf("Row group %d | Column: %-10s | BloomFilter: Disabled\n", rowGroupIndex, column)
 				continue
@@ -82,11 +83,11 @@ func main() {
 
 	// 3. Use BloomFilterCheck to efficiently check for values.
 	fmt.Println("\nBloom Filter Query Results:")
-	idColumn, err := pr.Schema().Lookup(parquet.ColumnPath{"id"})
+	idColumn, err := sh.Lookup(parquet.ColumnPath{"id"})
 	if err != nil {
 		log.Fatalf("Lookup error for id: %v", err)
 	}
-	nameColumn, err := pr.Schema().Lookup(parquet.ColumnPath{"name"})
+	nameColumn, err := sh.Lookup(parquet.ColumnPath{"name"})
 	if err != nil {
 		log.Fatalf("Lookup error for name: %v", err)
 	}
@@ -118,11 +119,12 @@ func main() {
 
 	// Dump full schema as JSON for inspection
 	fmt.Println("\nFull Schema JSON (first 2 columns):")
-	if len(pr.Schema().Infos) > 3 {
-		schemaJSON, _ := json.MarshalIndent(pr.Schema().Infos[:3], "", "  ")
+	elements := sh.SchemaElements
+	if len(elements) > 3 {
+		schemaJSON, _ := json.MarshalIndent(elements[:3], "", "  ")
 		fmt.Println(string(schemaJSON))
 	} else {
-		schemaJSON, _ := json.MarshalIndent(pr.Schema().Infos, "", "  ")
+		schemaJSON, _ := json.MarshalIndent(elements, "", "  ")
 		fmt.Println(string(schemaJSON))
 	}
 

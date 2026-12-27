@@ -33,11 +33,11 @@ func (sh *SchemaHandler) indexNames() {
 		goNames := make(map[string]int32, len(children))
 		for _, child := range children {
 			sh.parents[child] = int32(parent)
-			if int(child) >= len(sh.Infos) || sh.Infos[child] == nil {
+			if int(child) >= len(sh.infos) || sh.infos[child] == nil {
 				continue
 			}
-			goNames[sh.Infos[child].InName] = child
-			name := sh.Infos[child].ExName
+			goNames[sh.infos[child].InName] = child
+			name := sh.infos[child].ExName
 			if _, shared := names[name]; shared {
 				names[name] = sharedName
 			} else {
@@ -52,7 +52,7 @@ func (sh *SchemaHandler) indexNames() {
 
 // ColumnPath returns the file path of the element at index, empty for the root and nil for no element.
 func ColumnPath(sh *SchemaHandler, index int32) columnpath.Path {
-	if sh == nil || index < 0 || int(index) >= len(sh.parents) || int(index) >= len(sh.Infos) {
+	if sh == nil || index < 0 || int(index) >= len(sh.parents) || int(index) >= len(sh.infos) {
 		return nil
 	}
 	depth := 0
@@ -66,10 +66,10 @@ func ColumnPath(sh *SchemaHandler, index int32) columnpath.Path {
 	path := make(columnpath.Path, depth)
 	for i := index; i > 0; i = sh.parents[i] {
 		depth--
-		if sh.Infos[i] == nil {
+		if sh.infos[i] == nil {
 			return nil
 		}
-		path[depth] = sh.Infos[i].ExName
+		path[depth] = sh.infos[i].ExName
 	}
 	return path
 }
@@ -146,7 +146,7 @@ func (sh *SchemaHandler) appendChildren(dst []int32, parent int32, name string) 
 		return append(dst, child)
 	}
 	for _, child := range sh.childrenMap[parent] {
-		if int(child) < len(sh.Infos) && sh.Infos[child] != nil && sh.Infos[child].ExName == name {
+		if int(child) < len(sh.infos) && sh.infos[child] != nil && sh.infos[child].ExName == name {
 			dst = append(dst, child)
 		}
 	}
@@ -155,8 +155,8 @@ func (sh *SchemaHandler) appendChildren(dst []int32, parent int32, name string) 
 
 // Display formats the element at index by its file names, naming the root by its own.
 func Display(sh *SchemaHandler, index int32) string {
-	if index == 0 && sh != nil && len(sh.Infos) > 0 && sh.Infos[0] != nil {
-		return columnpath.Format([]string{sh.Infos[0].ExName})
+	if index == 0 && sh != nil && len(sh.infos) > 0 && sh.infos[0] != nil {
+		return columnpath.Format([]string{sh.infos[0].ExName})
 	}
 	return ColumnPath(sh, index).String()
 }
@@ -179,11 +179,11 @@ func (sh *SchemaHandler) jsonKeys(siblings []int32) []string {
 	keys := make([]string, len(siblings))
 	taken := make(map[string]bool, len(siblings))
 	for _, idx := range siblings {
-		taken[sh.Infos[idx].ExName] = true
+		taken[sh.infos[idx].ExName] = true
 	}
 	first, next := make(map[string]bool, len(siblings)), map[string]int{}
 	for i, idx := range siblings {
-		name := sh.Infos[idx].ExName
+		name := sh.infos[idx].ExName
 		keys[i] = name
 		if !first[name] {
 			first[name] = true

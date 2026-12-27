@@ -42,7 +42,7 @@ func UseSpecNames(sh *SchemaHandler) {
 	}
 	for _, names := range []map[int32]string{renames, tuples} {
 		for idx, name := range names {
-			sh.Infos[idx].ExName = name
+			sh.infos[idx].ExName = name
 		}
 	}
 	sh.SchemaElements = elements

@@ -68,7 +68,7 @@ func newVariantReconstructor(
 			continue
 		}
 		if child := leaves[leaf]; schema.Parent(sh, child) == index &&
-			(strings.EqualFold(sh.Infos[child].InName, "Metadata") || strings.EqualFold(sh.Infos[child].InName, "Value")) {
+			(strings.EqualFold(schema.Infos(sh)[child].InName, "Metadata") || strings.EqualFold(schema.Infos(sh)[child].InName, "Value")) {
 			continue
 		}
 		r.TypedValueTables = append(r.TypedValueTables, table)
@@ -227,7 +227,7 @@ func (r *variantReconstructor) reconstructValue(node int32, rowIdx int, tableBgn
 		return r.reconstructNamedChild(childTables, "List", rowIdx, tableBgn, tableEnd, metadata)
 	}
 
-	switch r.SchemaHandler.Infos[node].InName {
+	switch schema.Infos(r.SchemaHandler)[node].InName {
 	case "List":
 		return r.reconstructNamedChild(childTables, "Element", rowIdx, tableBgn, tableEnd, metadata)
 	case "Element":

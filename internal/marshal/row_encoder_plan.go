@@ -100,16 +100,16 @@ func newLeafTable(sh *schema.SchemaHandler, idx int32) *layout.Table {
 	table.MaxDefinitionLevel, table.MaxRepetitionLevel = schema.MaxLevels(sh, idx)
 	table.RepetitionType = se.GetRepetitionType()
 	table.Schema = se
-	table.Info = sh.Infos[idx]
+	table.Info = schema.Infos(sh)[idx]
 	return table
 }
 
 // compileNode compiles the element at idx and its subtree; struct fields bind to it by its Go name.
 func compileNode(sh *schema.SchemaHandler, idx int32, leafNodes []*compiledNode) (*compiledNode, error) {
-	if sh.SchemaElements[idx] == nil || sh.Infos[idx] == nil {
+	if sh.SchemaElements[idx] == nil || schema.Infos(sh)[idx] == nil {
 		return nil, fmt.Errorf("no schema element at index %d", idx)
 	}
-	se, inName := sh.SchemaElements[idx], sh.Infos[idx].InName
+	se, inName := sh.SchemaElements[idx], schema.Infos(sh)[idx].InName
 	maxDL, maxRL := schema.MaxLevels(sh, idx)
 	// A key-only MAP has no value column and writes as its struct group, and a MAP's key_value group is not a MAP itself.
 	isMap := schema.IsMapAnnotated(se) || (se.GetConvertedType() == format.ConvertedType_MAP_KEY_VALUE && !schema.IsMapKeyValue(sh, idx))

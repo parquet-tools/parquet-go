@@ -124,10 +124,10 @@ func identifyVariants(sh *schema.SchemaHandler, tables []*layout.Table) ([]*vari
 func goNames(sh *schema.SchemaHandler, chain []int32) ([]string, error) {
 	names := make([]string, len(chain))
 	for i, index := range chain {
-		if int(index) >= len(sh.Infos) || sh.Infos[index] == nil {
+		if int(index) >= len(schema.Infos(sh)) || schema.Infos(sh)[index] == nil {
 			return nil, fmt.Errorf("missing schema information at index %d", index)
 		}
-		names[i] = sh.Infos[index].InName
+		names[i] = schema.Infos(sh)[index].InName
 	}
 	return names, nil
 }

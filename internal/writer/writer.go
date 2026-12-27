@@ -161,6 +161,6 @@ func (pw *ParquetWriter) SetSchemaHandlerFromJSON(jsonSchema string) error {
 // RenameSchema gives the footer's schema elements their file names.
 func (pw *ParquetWriter) RenameSchema() {
 	for i := range len(pw.Footer.Schema) {
-		pw.Footer.Schema[i].Name = pw.SchemaHandler.Infos[i].ExName
+		pw.Footer.Schema[i].Name = schema.Infos(pw.SchemaHandler)[i].ExName
 	}
 }

@@ -49,7 +49,7 @@ func (p *schemaPaths) foldedMatches(path []string, leavesOnly bool) []int32 {
 				if p.folded[parent] == nil {
 					p.folded[parent] = make(map[string][]int32)
 				}
-				if info := p.sh.Infos[child]; info != nil {
+				if info := schema.Infos(p.sh)[child]; info != nil {
 					name := strings.ToLower(info.ExName)
 					p.folded[parent][name] = append(p.folded[parent][name], child)
 				}

@@ -353,15 +353,15 @@ func TestNewSchemaHandlerFromStruct(t *testing.T) {
 
 				// Verify Metadata child has encoding and compression
 				require.Equal(t, "Metadata", schema.SchemaElements[2].Name)
-				require.Equal(t, format.Encoding_PLAIN, schema.Infos[2].Encoding)
-				require.NotNil(t, schema.Infos[2].CompressionCodec)
-				require.Equal(t, format.CompressionCodec_GZIP, *schema.Infos[2].CompressionCodec)
+				require.Equal(t, format.Encoding_PLAIN, schema.infos[2].Encoding)
+				require.NotNil(t, schema.infos[2].CompressionCodec)
+				require.Equal(t, format.CompressionCodec_GZIP, *schema.infos[2].CompressionCodec)
 
 				// Verify Value child has encoding and compression
 				require.Equal(t, "Value", schema.SchemaElements[3].Name)
-				require.Equal(t, format.Encoding_PLAIN, schema.Infos[3].Encoding)
-				require.NotNil(t, schema.Infos[3].CompressionCodec)
-				require.Equal(t, format.CompressionCodec_GZIP, *schema.Infos[3].CompressionCodec)
+				require.Equal(t, format.Encoding_PLAIN, schema.infos[3].Encoding)
+				require.NotNil(t, schema.infos[3].CompressionCodec)
+				require.Equal(t, format.CompressionCodec_GZIP, *schema.infos[3].CompressionCodec)
 			},
 		},
 	}
@@ -406,17 +406,17 @@ func TestNewSchemaHandlerFromStruct_VariantInfo(t *testing.T) {
 
 	// Check metadata field (index 2)
 	require.Equal(t, "Metadata", sh.SchemaElements[2].GetName())
-	require.Equal(t, "metadata", sh.Infos[2].ExName)
-	require.Equal(t, format.Encoding_DELTA_LENGTH_BYTE_ARRAY, sh.Infos[2].Encoding)
-	require.NotNil(t, sh.Infos[2].CompressionCodec)
-	require.Equal(t, format.CompressionCodec_ZSTD, *sh.Infos[2].CompressionCodec)
+	require.Equal(t, "metadata", sh.infos[2].ExName)
+	require.Equal(t, format.Encoding_DELTA_LENGTH_BYTE_ARRAY, sh.infos[2].Encoding)
+	require.NotNil(t, sh.infos[2].CompressionCodec)
+	require.Equal(t, format.CompressionCodec_ZSTD, *sh.infos[2].CompressionCodec)
 
 	// Check value field (index 3)
 	require.Equal(t, "Value", sh.SchemaElements[3].GetName())
-	require.Equal(t, "value", sh.Infos[3].ExName)
-	require.Equal(t, format.Encoding_DELTA_LENGTH_BYTE_ARRAY, sh.Infos[3].Encoding)
-	require.NotNil(t, sh.Infos[3].CompressionCodec)
-	require.Equal(t, format.CompressionCodec_SNAPPY, *sh.Infos[3].CompressionCodec)
+	require.Equal(t, "value", sh.infos[3].ExName)
+	require.Equal(t, format.Encoding_DELTA_LENGTH_BYTE_ARRAY, sh.infos[3].Encoding)
+	require.NotNil(t, sh.infos[3].CompressionCodec)
+	require.Equal(t, format.CompressionCodec_SNAPPY, *sh.infos[3].CompressionCodec)
 }
 
 func TestNewSchemaHandlerFromStruct_VariantCompressionLevel(t *testing.T) {
@@ -431,15 +431,15 @@ func TestNewSchemaHandlerFromStruct_VariantCompressionLevel(t *testing.T) {
 	require.Equal(t, 4, len(sh.SchemaElements))
 
 	// Both children should inherit codec and level from the VARIANT field tag
-	require.NotNil(t, sh.Infos[2].CompressionCodec)
-	require.Equal(t, format.CompressionCodec_ZSTD, *sh.Infos[2].CompressionCodec)
-	require.NotNil(t, sh.Infos[2].CompressionLevel)
-	require.Equal(t, 3, *sh.Infos[2].CompressionLevel)
+	require.NotNil(t, sh.infos[2].CompressionCodec)
+	require.Equal(t, format.CompressionCodec_ZSTD, *sh.infos[2].CompressionCodec)
+	require.NotNil(t, sh.infos[2].CompressionLevel)
+	require.Equal(t, 3, *sh.infos[2].CompressionLevel)
 
-	require.NotNil(t, sh.Infos[3].CompressionCodec)
-	require.Equal(t, format.CompressionCodec_ZSTD, *sh.Infos[3].CompressionCodec)
-	require.NotNil(t, sh.Infos[3].CompressionLevel)
-	require.Equal(t, 3, *sh.Infos[3].CompressionLevel)
+	require.NotNil(t, sh.infos[3].CompressionCodec)
+	require.Equal(t, format.CompressionCodec_ZSTD, *sh.infos[3].CompressionCodec)
+	require.NotNil(t, sh.infos[3].CompressionLevel)
+	require.Equal(t, 3, *sh.infos[3].CompressionLevel)
 }
 
 // selfPointer is a pointer whose element is itself, which unwrapping never gets past.

@@ -18,14 +18,14 @@ import (
 func goPath(sh *SchemaHandler, index int32) []string {
 	var names []string
 	for _, i := range Ancestry(sh, index) {
-		names = append(names, sh.Infos[i].InName)
+		names = append(names, sh.infos[i].InName)
 	}
 	return names
 }
 
 // goLookup returns the index of the element whose Go names from the root are inPath, or -1.
 func goLookup(sh *SchemaHandler, inPath []string) int32 {
-	if len(inPath) == 0 || len(sh.Infos) == 0 || sh.Infos[0].InName != inPath[0] {
+	if len(inPath) == 0 || len(sh.infos) == 0 || sh.infos[0].InName != inPath[0] {
 		return -1
 	}
 	index := int32(0)
@@ -80,7 +80,7 @@ func TestColumnPath(t *testing.T) {
 	}
 	require.Nil(t, ColumnPath(nil, 0))
 	// An element no group claims has no path.
-	orphan := &SchemaHandler{Infos: []*Tag{{ExName: "root"}, {ExName: "x"}}, parents: []int32{-1, -1}}
+	orphan := &SchemaHandler{infos: []*Tag{{ExName: "root"}, {ExName: "x"}}, parents: []int32{-1, -1}}
 	require.Nil(t, ColumnPath(orphan, 1))
 }
 
@@ -134,7 +134,7 @@ func TestLookup_SharedName(t *testing.T) {
 	// Each shared column keeps its own path and internal name.
 	require.Equal(t, columnpath.Path{"x"}, ColumnPath(sh, 1))
 	require.Equal(t, columnpath.Path{"x"}, ColumnPath(sh, 2))
-	require.NotEqual(t, sh.Infos[1].InName, sh.Infos[2].InName)
+	require.NotEqual(t, sh.infos[1].InName, sh.infos[2].InName)
 }
 
 // Siblings that share a name make a path ambiguous only if it still names several elements at its end.
@@ -274,7 +274,7 @@ func TestGoChild(t *testing.T) {
 	require.NoError(t, err)
 	leaf, err := Lookup(sh, columnpath.Path{"s", "x\x01y"})
 	require.NoError(t, err)
-	child, ok := GoChild(sh, group, sh.Infos[leaf].InName)
+	child, ok := GoChild(sh, group, sh.infos[leaf].InName)
 	require.True(t, ok)
 	require.Equal(t, leaf, child)
 	// A file name finds no child unless it is also the Go name.
@@ -294,7 +294,7 @@ func TestDisplay(t *testing.T) {
 		require.Equal(t, want, Display(sh, index), "element %d", index)
 	}
 	require.Empty(t, Display(nil, 0))
-	require.Empty(t, Display(&SchemaHandler{Infos: []*Tag{nil}, parents: []int32{-1}}, 0))
+	require.Empty(t, Display(&SchemaHandler{infos: []*Tag{nil}, parents: []int32{-1}}, 0))
 }
 
 func TestIndexNames_RenamedFields(t *testing.T) {

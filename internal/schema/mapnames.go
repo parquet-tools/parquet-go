@@ -84,7 +84,7 @@ func (sh *SchemaHandler) normalizeMapNames() {
 	for idx := range sh.SchemaElements {
 		if kvIdx, ok := sh.mapKeyValueIndex(int32(idx), sh.childrenMap); ok && len(sh.childrenMap[kvIdx]) == 2 {
 			for i, level := range append([]int32{kvIdx}, sh.childrenMap[kvIdx]...) {
-				sh.Infos[level].InName = mapInNames[i]
+				sh.infos[level].InName = mapInNames[i]
 			}
 		}
 	}

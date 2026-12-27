@@ -23,7 +23,9 @@ func leafSchemaHandler(root schema.Tag, leaves ...schema.Tag) *schema.SchemaHand
 		elements = append(elements, &format.SchemaElement{Name: leaf.InName, Type: common.ToPtr(format.Type_INT64), RepetitionType: common.ToPtr(format.FieldRepetitionType_REQUIRED)})
 		infos = append(infos, &leaf)
 	}
-	return schema.Snapshot(&schema.SchemaHandler{SchemaElements: elements, Infos: infos})
+	sh := &schema.SchemaHandler{SchemaElements: elements}
+	schema.SetInfos(sh, infos)
+	return schema.Snapshot(sh)
 }
 
 func testPathSchemaHandler() *schema.SchemaHandler {
@@ -430,14 +432,15 @@ func TestColumnResolverListAlias(t *testing.T) {
 	require.NoError(t, err)
 	listType := format.ConvertedType_LIST
 	// A LIST-annotated group without List and Element children must not consume wrapper names.
-	bareList := schema.Snapshot(&schema.SchemaHandler{
-		Infos: []*schema.Tag{{InName: "Root", ExName: "root"}, {InName: "V", ExName: "v"}, {InName: "Other", ExName: "other"}},
+	rawBareList := &schema.SchemaHandler{
 		SchemaElements: []*format.SchemaElement{
 			{Name: "Root", NumChildren: common.ToPtr(int32(1))},
 			{Name: "V", ConvertedType: &listType, NumChildren: common.ToPtr(int32(1))},
 			{Name: "Other", Type: common.ToPtr(format.Type_INT32)},
 		},
-	})
+	}
+	schema.SetInfos(rawBareList, []*schema.Tag{{InName: "Root", ExName: "root"}, {InName: "V", ExName: "v"}, {InName: "Other", ExName: "other"}})
+	bareList := schema.Snapshot(rawBareList)
 
 	// A destination built from footer elements may carry only the logical LIST annotation.
 	one := int32(1)

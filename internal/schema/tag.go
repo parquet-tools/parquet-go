@@ -114,14 +114,6 @@ func (mp *fieldAttr) BloomFilterConfig() (bool, int32) {
 	return mp.bloomFilter, mp.bloomFilterSize
 }
 
-// SetBloomFilter configures a bloom filter of numBytes bytes, 0 for the writer default.
-func (mp *fieldAttr) SetBloomFilter(enabled bool, numBytes int32) {
-	// the equivalent of the bloomfilter and bloomfiltersize tags, on a Tag for a plain column or on
-	// Tag.Key and Tag.Value for the child columns of a map or list
-	mp.bloomFilter = enabled
-	mp.bloomFilterSize = numBytes
-}
-
 func (mp *fieldAttr) parseCompression(val string) error {
 	parts := strings.SplitN(val, ":", 2)
 	codec, err := format.CompressionCodecFromString(strings.ToUpper(parts[0]))

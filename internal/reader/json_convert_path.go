@@ -107,11 +107,11 @@ func keyOnlyMapKeys(val reflect.Value, schemaHandler *schema.SchemaHandler, node
 		return nil, false, nil
 	}
 	group := schema.Parent(schemaHandler, keyIdx)
-	if group < 0 || schemaHandler.Infos[group] == nil || schemaHandler.Infos[keyIdx] == nil {
+	if group < 0 || schema.Infos(schemaHandler)[group] == nil || schema.Infos(schemaHandler)[keyIdx] == nil {
 		return nil, true, fmt.Errorf("schema handler is inconsistent: the key of MAP %s, element %d, has no path",
 			schema.Display(schemaHandler, node), keyIdx)
 	}
-	groupName, keyName := schemaHandler.Infos[group].InName, schemaHandler.Infos[keyIdx].InName
+	groupName, keyName := schema.Infos(schemaHandler)[group].InName, schema.Infos(schemaHandler)[keyIdx].InName
 	entries := val.FieldByName(groupName)
 	// A value that does not hold the schema's levels renders as the struct it is.
 	if !entries.IsValid() || entries.Kind() != reflect.Slice {

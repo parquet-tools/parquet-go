@@ -299,7 +299,7 @@ func TestUnmarshal_FieldNotFound(t *testing.T) {
 	require.NoError(t, err)
 
 	// Field not found: give column a a Go name that binds to no field of Pair.
-	sh.Infos[elementAt(t, sh, "a")].InName = "NotExist"
+	schema.Infos(sh)[elementAt(t, sh, "a")].InName = "NotExist"
 
 	dst := make([]Pair, 0)
 	err = Unmarshal(tmap, 0, 1, &dst, sh)

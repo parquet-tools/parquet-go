@@ -121,7 +121,7 @@ func (b builder) newSchemaHandlerFromStruct(ot reflect.Type) (*SchemaHandler, er
 		}
 	}
 
-	res := &SchemaHandler{SchemaElements: schemaElements, Infos: infos}
+	res := &SchemaHandler{SchemaElements: schemaElements, infos: infos}
 	res.buildIndexes()
 	for _, idx := range binaryStrings {
 		if IsBinaryValue(res, idx) {
@@ -214,10 +214,10 @@ func NewSchemaHandlerFromSchemaList(schemas []*format.SchemaElement) (*SchemaHan
 }
 
 func newSchemaHandlerFromSchemaList(schemas []*format.SchemaElement) *SchemaHandler {
-	schemaHandler := &SchemaHandler{SchemaElements: schemas, Infos: make([]*Tag, len(schemas))}
+	schemaHandler := &SchemaHandler{SchemaElements: schemas, infos: make([]*Tag, len(schemas))}
 	for i, element := range schemas {
 		name := element.GetName()
-		schemaHandler.Infos[i] = &Tag{
+		schemaHandler.infos[i] = &Tag{
 			InName: StringToVariableName(name),
 			ExName: name,
 		}
@@ -240,7 +240,7 @@ func newSchemaHandlerFromTags(schemas []*format.SchemaElement, infos []*Tag) *Sc
 	for _, info := range infos {
 		info.InName = StringToVariableName(info.InName)
 	}
-	sh := &SchemaHandler{SchemaElements: schemas, Infos: infos}
+	sh := &SchemaHandler{SchemaElements: schemas, infos: infos}
 	sh.childrenMap = sh.buildChildrenMap()
 	// LIST and MAP levels take the internal names they get when the file is read back.
 	sh.normalizeListWrapperNames()
@@ -266,14 +266,14 @@ func (sh *SchemaHandler) disambiguateSiblingNames(siblings []int32) {
 	}
 	owners := make(map[string]int32, len(siblings))
 	for _, idx := range siblings {
-		info := sh.Infos[idx]
+		info := sh.infos[idx]
 		owner, exists := owners[info.InName]
 		switch {
 		case !exists:
 			owners[info.InName] = idx
 		case info.InName == info.ExName && owner >= 0:
 			// Reserve a repeated file spelling so every matching field gets a suffix.
-			if sh.Infos[owner].ExName == info.ExName {
+			if sh.infos[owner].ExName == info.ExName {
 				owners[info.InName] = -1
 			} else {
 				owners[info.InName] = idx
@@ -285,7 +285,7 @@ func (sh *SchemaHandler) disambiguateSiblingNames(siblings []int32) {
 	}
 	nextSuffix := make(map[string]int)
 	for _, idx := range siblings {
-		info := sh.Infos[idx]
+		info := sh.infos[idx]
 		base := info.InName
 		if owners[base] == idx {
 			continue
@@ -308,8 +308,8 @@ func (sh *SchemaHandler) normalizeListWrapperNames() {
 	// array_element); keeping their external names lets footer paths still resolve.
 	for idx := range sh.SchemaElements {
 		if wrapperIdx, ok := sh.listWrapperIndex(int32(idx), sh.childrenMap); ok {
-			sh.Infos[wrapperIdx].InName = "List"
-			sh.Infos[sh.childrenMap[wrapperIdx][0]].InName = "Element"
+			sh.infos[wrapperIdx].InName = "List"
+			sh.infos[sh.childrenMap[wrapperIdx][0]].InName = "Element"
 		}
 	}
 }
@@ -353,8 +353,8 @@ func (sh *SchemaHandler) children() [][]int32 {
 
 // fileName returns the element's name in the file, which a handler built from tags keeps only in its tag.
 func (sh *SchemaHandler) fileName(idx int32) string {
-	if int(idx) < len(sh.Infos) && sh.Infos[idx] != nil {
-		return sh.Infos[idx].ExName
+	if int(idx) < len(sh.infos) && sh.infos[idx] != nil {
+		return sh.infos[idx].ExName
 	}
 	return sh.SchemaElements[idx].GetName()
 }

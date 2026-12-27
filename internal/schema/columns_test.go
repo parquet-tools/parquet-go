@@ -71,7 +71,7 @@ func TestCheckLeaf(t *testing.T) {
 	require.EqualError(t, CheckLeaf(nilElement, 1), "no schema element at index 1")
 	// A handler that was never indexed knows no leaf, so it cannot name the element either.
 	inner := mustLookup(t, sh, columnpath.Path{"nested", "inner"})
-	unindexed := &SchemaHandler{SchemaElements: sh.SchemaElements, Infos: sh.Infos}
+	unindexed := &SchemaHandler{SchemaElements: sh.SchemaElements, infos: sh.infos}
 	require.EqualError(t, CheckLeaf(unindexed, inner), fmt.Sprintf("schema element %d is not a leaf column", inner))
 }
 
@@ -162,7 +162,7 @@ func TestSchemaHandler_VariantSchema(t *testing.T) {
 
 	// A handler that was never indexed has no paths, so the message names the index.
 	nested := mustLookup(t, sh, columnpath.Path{"nested"})
-	unindexed := &SchemaHandler{SchemaElements: sh.SchemaElements, Infos: sh.Infos}
+	unindexed := &SchemaHandler{SchemaElements: sh.SchemaElements, infos: sh.infos}
 	_, err = unindexed.VariantSchema(nested)
 	require.EqualError(t, err, fmt.Sprintf("schema element %d is not a VARIANT", nested))
 }

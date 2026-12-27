@@ -25,8 +25,8 @@ func (sh *SchemaHandler) ValidateUniqueNames() error {
 			return fmt.Errorf("schema element %d is nil", i)
 		}
 		exName, inName := se.Name, se.Name
-		if i < len(sh.Infos) && sh.Infos[i] != nil {
-			exName, inName = sh.Infos[i].ExName, sh.Infos[i].InName
+		if i < len(sh.infos) && sh.infos[i] != nil {
+			exName, inName = sh.infos[i].ExName, sh.infos[i].InName
 		}
 		for len(stack) > 0 && stack[len(stack)-1].remaining == 0 {
 			stack = stack[:len(stack)-1]

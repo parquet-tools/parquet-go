@@ -34,7 +34,7 @@ func (r *variantReconstructor) findChildTables(node int32) variantChildren {
 			}
 		}
 		if len(leaves) > 0 {
-			childTables[sh.Infos[child].InName] = variantChild{index: child, leaves: leaves}
+			childTables[schema.Infos(sh)[child].InName] = variantChild{index: child, leaves: leaves}
 		}
 	}
 	r.children[node] = childTables
@@ -185,7 +185,7 @@ func (r *variantReconstructor) reconstructMapChildren(
 			obj := make(map[string]any)
 			for childName, slice := range tableValues {
 				if i < len(slice) && slice[i] != nil {
-					obj[r.SchemaHandler.Infos[childTables[childName].index].ExName] = slice[i]
+					obj[schema.Infos(r.SchemaHandler)[childTables[childName].index].ExName] = slice[i]
 				}
 			}
 			results[i] = obj
@@ -195,7 +195,7 @@ func (r *variantReconstructor) reconstructMapChildren(
 
 	obj := make(map[string]any)
 	for childName, slice := range tableValues {
-		obj[r.SchemaHandler.Infos[childTables[childName].index].ExName] = slice[0]
+		obj[schema.Infos(r.SchemaHandler)[childTables[childName].index].ExName] = slice[0]
 	}
 	return obj, nil
 }

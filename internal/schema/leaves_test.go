@@ -80,7 +80,7 @@ func TestIndexLeaves_Unreached(t *testing.T) {
 		leavesElement("a", 0, format.FieldRepetitionType_OPTIONAL),
 		leavesElement("g", 1, format.FieldRepetitionType_OPTIONAL),
 		leavesElement("x", 0, format.FieldRepetitionType_OPTIONAL),
-	}, Infos: []*Tag{{ExName: "root"}, {ExName: "a"}, {ExName: "g"}, {ExName: "x"}}}
+	}, infos: []*Tag{{ExName: "root"}, {ExName: "a"}, {ExName: "g"}, {ExName: "x"}}}
 	sh.indexNames()
 	require.Equal(t, []int32{1}, Leaves(sh))
 	require.Equal(t, -1, LeafOrdinal(sh, 3))

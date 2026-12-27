@@ -11,17 +11,8 @@ type ColumnPath = columnpath.Path
 // SchemaHandler holds a Parquet schema tree and finds its elements by [ColumnPath].
 type SchemaHandler = ischema.SchemaHandler
 
-// Tag holds parsed parquet struct-tag or metadata attributes for a schema field.
-type Tag = ischema.Tag
-
 // VariantSchemaInfo describes a VARIANT group column and its metadata/value/typed_value children.
 type VariantSchemaInfo = ischema.VariantSchemaInfo
-
-// Item represents an intermediate node while constructing a schema from struct tags or metadata.
-type Item = ischema.Item
-
-// JSONSchemaItemType represents a node in a JSON schema definition.
-type JSONSchemaItemType = ischema.JSONSchemaItemType
 
 var (
 	// StringToVariableName converts a schema field name to an exported Go identifier.
@@ -38,30 +29,6 @@ var (
 	NewSchemaHandlerFromSchemaHandler = ischema.NewSchemaHandlerFromSchemaHandler
 	// DecodeStatisticsMinMax decodes column chunk min/max statistics according to the schema element.
 	DecodeStatisticsMinMax = ischema.DecodeStatisticsMinMax
-	// DeepCopy copies tag metadata from src to dst.
-	DeepCopy = ischema.DeepCopy
-	// GetLogicalTypeFromTag builds a Thrift LogicalType from a parsed Tag.
-	GetLogicalTypeFromTag = ischema.GetLogicalTypeFromTag
-	// NewSchemaElementFromTagMap builds a Thrift SchemaElement from a parsed Tag.
-	NewSchemaElementFromTagMap = ischema.NewSchemaElementFromTagMap
-	// ValidateEncodingForDataPageVersion checks whether an encoding is valid for a data page version.
-	ValidateEncodingForDataPageVersion = ischema.ValidateEncodingForDataPageVersion
-	// ValidateGroupTypes verifies that no group node carries a physical type.
-	ValidateGroupTypes = ischema.ValidateGroupTypes
-	// ValidateSchemaElement validates a Thrift SchemaElement.
-	ValidateSchemaElement = ischema.ValidateSchemaElement
-	// ValidateTagAnnotations validates logical and physical type annotations on a Tag.
-	ValidateTagAnnotations = ischema.ValidateTagAnnotations
-	// NewItem creates an empty schema builder Item.
-	NewItem = ischema.NewItem
-	// NewJSONSchemaItem creates an empty JSONSchemaItemType.
-	NewJSONSchemaItem = ischema.NewJSONSchemaItem
-	// GetKeyTagMap extracts the map-key Tag from a MAP column Tag.
-	GetKeyTagMap = ischema.GetKeyTagMap
-	// GetValueTagMap extracts the element/value Tag from a LIST or MAP column Tag.
-	GetValueTagMap = ischema.GetValueTagMap
-	// StringToTag parses a parquet struct tag string into a Tag.
-	StringToTag = ischema.StringToTag
 )
 
 // ValidateSchema checks a tagged struct or pointer, JSON schema string, CSV metadata []string, schema handler or raw schema list without file I/O.

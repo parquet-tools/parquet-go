@@ -194,7 +194,7 @@ func (pw *ParquetWriter) buildChunks() ([]*layout.Chunk, error) {
 	chunks := make([]*layout.Chunk, len(pw.pagesBuf))
 	for leaf, pages := range pw.pagesBuf {
 		compressionType := pw.compressionType
-		if info := pw.SchemaHandler.Infos[leaves[leaf]]; info != nil && info.CompressionCodec != nil {
+		if info := schema.Infos(pw.SchemaHandler)[leaves[leaf]]; info != nil && info.CompressionCodec != nil {
 			compressionType = *info.CompressionCodec
 		}
 

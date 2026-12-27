@@ -45,10 +45,10 @@ func (pw *ParquetWriter) columnPath(idx int) string {
 func (pw *ParquetWriter) validateValueEncodings() error {
 	// Readers still accept these tags so files written before this check stay readable.
 	for idx, se := range pw.SchemaHandler.SchemaElements {
-		if se == nil || se.Type == nil || idx >= len(pw.SchemaHandler.Infos) {
+		if se == nil || se.Type == nil || idx >= len(schema.Infos(pw.SchemaHandler)) {
 			continue
 		}
-		info := pw.SchemaHandler.Infos[idx]
+		info := schema.Infos(pw.SchemaHandler)[idx]
 		if info == nil {
 			continue
 		}

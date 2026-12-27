@@ -72,7 +72,7 @@ func TestRowEncoderRejectsInconsistentSchema(t *testing.T) {
 		want   string
 	}{
 		{"nil-element", func(sh *schema.SchemaHandler) { sh.SchemaElements[1] = nil }, "no schema element at index 1"},
-		{"nil-info", func(sh *schema.SchemaHandler) { sh.Infos[1] = nil }, "no schema element at index 1"},
+		{"nil-info", func(sh *schema.SchemaHandler) { schema.Infos(sh)[1] = nil }, "no schema element at index 1"},
 		{"group-turned-leaf", func(sh *schema.SchemaHandler) { sh.SchemaElements[1].NumChildren = nil }, "missing leaf table for g"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -12,10 +12,6 @@ type JSONSchemaItemType struct {
 	Fields []*JSONSchemaItemType `json:"Fields,omitempty"`
 }
 
-func NewJSONSchemaItem() *JSONSchemaItemType {
-	return new(JSONSchemaItemType)
-}
-
 func parseJSONSchemaTag(tag string) (*Tag, error) {
 	info, err := StringToTag(tag)
 	if err != nil {

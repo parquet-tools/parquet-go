@@ -67,7 +67,7 @@ func FuzzConvertToJSONFriendly(f *testing.F) {
 		require.NoError(t, err)
 
 		// the reader builds a struct whose field names are the schema's in-names
-		inName := schemaHandler.Infos[1].InName
+		inName := schema.Infos(schemaHandler)[1].InName
 		data := reflect.New(reflect.StructOf([]reflect.StructField{{Name: inName, Type: fieldType}})).Elem()
 		if fieldType.Kind() == reflect.Slice {
 			data.Field(0).Set(reflect.ValueOf([]float64{math.NaN()}))

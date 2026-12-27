@@ -53,12 +53,15 @@ func (pr *ParquetReader) withFileVariants(requested *schema.SchemaHandler) (*sch
 // and returns where each group lands in the copy.
 func spliceVariants(requested, file *schema.SchemaHandler, groups map[int]fileVariant) (*schema.SchemaHandler, map[int]int32) {
 	spliced := &schema.SchemaHandler{}
+	var splicedInfos []*schema.Tag
+	reqInfos := schema.Infos(requested)
+	fileInfos := schema.Infos(file)
 	positions := make(map[int]int32, len(groups))
 	for i := 0; i < len(requested.SchemaElements); {
 		group, ok := groups[i]
 		if !ok {
 			spliced.SchemaElements = append(spliced.SchemaElements, requested.SchemaElements[i])
-			spliced.Infos = append(spliced.Infos, requested.Infos[i])
+			splicedInfos = append(splicedInfos, reqInfos[i])
 			i++
 			continue
 		}
@@ -67,16 +70,17 @@ func spliceVariants(requested, file *schema.SchemaHandler, groups map[int]fileVa
 		element := *requested.SchemaElements[i]
 		element.NumChildren = file.SchemaElements[group.index].NumChildren
 		spliced.SchemaElements = append(spliced.SchemaElements, &element)
-		spliced.Infos = append(spliced.Infos, requested.Infos[i])
+		splicedInfos = append(splicedInfos, reqInfos[i])
 		for j, end := group.index+1, subtreeEnd(file.SchemaElements, group.index); j < end; j++ {
 			child := *file.SchemaElements[j]
 			// As in a struct schema, an element carries its internal name.
-			child.Name = file.Infos[j].InName
+			child.Name = fileInfos[j].InName
 			spliced.SchemaElements = append(spliced.SchemaElements, &child)
-			spliced.Infos = append(spliced.Infos, file.Infos[j])
+			splicedInfos = append(splicedInfos, fileInfos[j])
 		}
 		i = subtreeEnd(requested.SchemaElements, i)
 	}
+	schema.SetInfos(spliced, splicedInfos)
 	return spliced, positions
 }
 

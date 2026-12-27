@@ -179,6 +179,8 @@ func TestNewParquetWriterMalformedSchemaList(t *testing.T) {
 }
 
 func TestNewParquetWriterMalformedSchemaHandler(t *testing.T) {
+	emptyNames := &schema.SchemaHandler{SchemaElements: []*format.SchemaElement{{Name: "root"}}}
+	schema.SetInfos(emptyNames, []*schema.Tag{{}})
 	tests := []struct {
 		name    string
 		handler *schema.SchemaHandler
@@ -187,7 +189,7 @@ func TestNewParquetWriterMalformedSchemaHandler(t *testing.T) {
 		{name: "empty", handler: &schema.SchemaHandler{}},
 		{name: "missing-child", handler: &schema.SchemaHandler{SchemaElements: []*format.SchemaElement{{Name: "root", NumChildren: common.ToPtr(int32(1))}}}},
 		{name: "missing-info", handler: &schema.SchemaHandler{SchemaElements: []*format.SchemaElement{{Name: "root"}}}},
-		{name: "empty-names", handler: &schema.SchemaHandler{SchemaElements: []*format.SchemaElement{{Name: "root"}}, Infos: []*schema.Tag{{}}}},
+		{name: "empty-names", handler: emptyNames},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -346,7 +348,7 @@ func TestNewParquetWriterMapNames(t *testing.T) {
 	}
 
 	// The writer renames its own copy, so the caller's handler keeps its names.
-	require.Equal(t, "entries", customHandler.Infos[2].ExName)
+	require.Equal(t, "entries", schema.Infos(customHandler)[2].ExName)
 	require.Equal(t, "entries", customHandler.SchemaElements[2].GetName())
 	_, err = schema.Lookup(customHandler, columnpath.Path{"m", "entries", "v"})
 	require.NoError(t, err)
@@ -416,7 +418,7 @@ func TestNewParquetWriterListNames(t *testing.T) {
 	}
 
 	// The writer renames its own copy, so the caller's handler keeps its names.
-	require.Equal(t, "bag", customHandler.Infos[2].ExName)
+	require.Equal(t, "bag", schema.Infos(customHandler)[2].ExName)
 	_, err = schema.Lookup(customHandler, columnpath.Path{"l", "bag", "array_element"})
 	require.NoError(t, err)
 	// Options name the columns as the file will.

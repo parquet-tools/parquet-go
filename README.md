@@ -360,7 +360,7 @@ Use `parquet.NewSchemaHandlerFromSchemaList` when constructing a handler from ra
 
 Readers check footer tree completeness even when a struct, JSON schema, or schema list is supplied. For compatibility, they treat nodes with children as groups even if the footer also declares a physical type. Writers reject a physical type on the root (even with zero children) or on any other node with children. Writers also reject missing or unknown physical types on non-root leaves. They validate the schema at construction and on replacement. Use `parquet.ValidateSchema` to check these rules without writing a file.
 
-- `InName` is the Go field name. `ExName` is the Parquet field name.
+- `GetInName(index)` returns the Go field name and `GetExName(index)` returns the Parquet field name.
 - Avoid field names that differ only by first-letter case. Sibling fields must have distinct names: schema construction rejects two siblings sharing a Parquet name, or names that map to the same Go name, while the same name under different parent groups is allowed.
 - `PARGO_PREFIX_` is reserved and should not be used as a field prefix.
 - A column path is a `parquet.ColumnPath`: the Parquet field names below the schema root, one per component, such as `parquet.ColumnPath{"customer", "id"}`. A name may contain `.` or any other character and stays one component.
@@ -505,7 +505,7 @@ Each value must match the column width exactly. The writer rejects empty slices 
 | FLBA with `UUID` | 16 | Omit or set to `16` |
 | `INT96` | 12 | Omit |
 
-Struct tags, CSV metadata, and JSON schemas reject an explicit `length=0` for FLBA. A `parquet.Tag` built in Go treats zero as an omitted length. When calling `parquet.StrToParquetTypeWithLogical` directly, pass `2` for `FLOAT16` and `16` for `UUID`.
+Struct tags, CSV metadata, and JSON schemas reject an explicit `length=0` for FLBA. When calling `parquet.StrToParquetTypeWithLogical` directly, pass `2` for `FLOAT16` and `16` for `UUID`.
 
 #### Text conversion
 
@@ -1158,7 +1158,7 @@ CRC is computed for data pages, dictionary pages, and dictionary-encoded data pa
 
 ### Bloom Filters
 
-Write a bloom filter for a column with the `bloomfilter=true` struct tag, optionally sized with `bloomfiltersize` (bytes, rounded up to a power of two). Every row group of that column gets a filter of the configured size. When a schema is built programmatically rather than from struct tags, `parquet.Tag.SetBloomFilter(enabled, numBytes)` configures the same thing and `parquet.Tag.BloomFilterConfig()` reports it back. The same pair sits on `Tag.Key` and `Tag.Value`, covering the key and value columns of a map or list the way the `keybloomfilter` and `valuebloomfilter` tags do.
+Write a bloom filter for a column with `bloomfilter=true` in a struct tag, JSON schema, or CSV metadata, optionally sized with `bloomfiltersize` (bytes, rounded up to a power of two). Every row group of that column gets a filter of the configured size. For map or list child columns, struct tags use `keybloomfilter` / `valuebloomfilter` (and `keybloomfiltersize` / `valuebloomfiltersize`), while JSON schemas set `bloomfilter=true` on the child node itself.
 
 Reads are per row group. `BloomFilterCheck(ctx, rowGroupIndex, index, value)`, on a `Reader` or `ColumnReader`, probes membership and returns true when the column has no filter, so it answers "might contain" rather than "has a filter". A byte-backed column takes the value as a `string` or a `[]byte`. A value whose width a `FIXED_LEN_BYTE_ARRAY` or `INT96` column cannot hold is an error, whether or not the column has a filter; the width is the file's, which a destination struct declaring another one does not change. `BloomFilterSize(ctx, rowGroupIndex, index)` returns the bitset size in bytes for that row group's filter, or 0 when the column chunk has no filter; it reads the filter header only, never the bitset, which matters because a bitset may be up to 128MB.
 
