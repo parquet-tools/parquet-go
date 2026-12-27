@@ -67,7 +67,7 @@ The core API lives in a single root package, `github.com/parquet-tools/parquet`,
 
 ### Integer Widths
 
-Use `int32` for row-group, column and schema indexes, batch size, compression level, truncation length, coordinate precision, decimal precision and scale, binary lengths and adapter stream limits. Check the range before converting runtime values. `Reader.Read` returns an `int64` row count and `PageHeaderInfo.Index` is `int64`. VARIANT object field IDs are `uint32`, including the map returned by `EncodeVariantMetadataSorted`. Mode and encryption enums use `int32`. Standard Go I/O byte counts and their context counterparts remain `int`.
+Use `int32` for row-group, column and schema indexes, batch size, compression level, truncation length, coordinate precision, decimal precision and scale, binary lengths and adapter stream limits. Check the range before converting runtime values. `Reader.Read` returns an `int64` row count and `PageHeaderInfo.Index` is `int64`. Mode and encryption enums use `int32`. Standard Go I/O byte counts and their context counterparts remain `int`.
 
 ## Quick Start
 
@@ -369,7 +369,7 @@ Readers check footer tree completeness even when a struct, JSON schema, or schem
 - `SetSchemaFromJSON` can give an index to another column, so look indexes up again after replacing a schema.
 - `ReadColumnIndex`, `ReadOffsetIndex`, `GetAllPageHeaders`, `GetFirstDataPageHeader`, `ReadDictionaryPageValues` and `SetColumnKeyValueMetadata` take a chunk's position in its row group's `Columns` instead. A leaf's position in `Leaves()` is its chunk's position only when the schema is the file's, as on a writer, a `ColumnReader`, or a `Reader[any]` opened without a schema.
 - `Schema()` on a reader or writer returns an independent copy of its `SchemaHandler`, so reuse it for several lookups. `Lookup(path)` turns a `ColumnPath` into an element's index, `Path(index)` turns it back, and `Children(index)` lists a group's children.
-- `Columns()` lists each leaf column's path and `Leaves()` its index, both in schema order. `MaxDefinitionLevel(index)`, `MaxRepetitionLevel(index)` and `VariantSchema(index)` describe the column or group at an index.
+- `Columns()` lists each leaf column's path and `Leaves()` its index, both in schema order. `MaxDefinitionLevel(index)` and `MaxRepetitionLevel(index)` describe the column or group at an index.
 - Column errors use external Parquet names joined by dots, quoting empty names and names containing whitespace, dots, double quotes, or backslashes. Non-printable characters and invalid UTF-8 bytes appear as Go string escapes inside quotes. For example, `customer.id` identifies the field `id` inside `customer`, while `"customer.id"` identifies a single field with a literal dot in its name.
 - `UNKNOWN` columns represent always-null columns per the Parquet spec. The Go field must be `*int32` with `repetitiontype=OPTIONAL`. The writer rejects any non-nil value with an error. For a well-formed file every read returns `nil`; a malformed file that stores a non-null INT32 value in an UNKNOWN column will have that value returned as-is.
 
@@ -596,14 +596,9 @@ On error the returned value is a rendering rather than nil, so a caller that wan
 
 Writers don't check nesting, except where the encoder decodes an embedded `parquet.Variant` to check or remap its field IDs. An object's values may be stored in a different order from its field IDs, as the format permits.
 
-A zero-length value decodes to nil without checking metadata, as it always has; the VARIANT null is the one byte `0x00`. `EncodeVariantObject` and `EncodeVariantArray` write empty containers as `02 00 00` and `03 00 00`. The decoder also accepts the two-byte forms `02 00` and `03 00` from earlier parquet-go releases, but no other short headers.
+A zero-length value decodes to nil without checking metadata, as it always has; the VARIANT null is the one byte `0x00`. `parquet.AnyToVariant` writes empty objects and arrays as `02 00 00` and `03 00 00`. The decoder also accepts the two-byte forms `02 00` and `03 00` from earlier parquet-go releases, but no other short headers.
 
-`parquet.AnyToVariant` and `parquet.EncodeGoValueAsVariantWithMetadata` encode map keys and exported struct fields in field-name order, including nested Go maps and structs. The decoder accepts object fields in any order.
-
-When a `parquet.Variant` or `*parquet.Variant` supplies its own dictionary, the encoder uses it to resolve field IDs to names, then looks up those names in the enclosing dictionary.
-
-- `AnyToVariant` builds a dictionary from all keys in the value. Embedded containers need metadata only if they contain object field IDs. Arrays of scalars and empty objects can omit it, even inside nested arrays.
-- `EncodeGoValueAsVariantWithMetadata` and `MergeVariantWithTypedValue` use the caller-supplied dictionary. An embedded value with absent or empty metadata inherits that dictionary.
+`parquet.AnyToVariant` encodes map keys and exported struct fields in field-name order, including nested Go maps and structs, building a single dictionary from all keys in the value. When an embedded `parquet.Variant` or `*parquet.Variant` supplies its own dictionary, the encoder resolves its field IDs to names and remaps them into the enclosing dictionary. Embedded containers need metadata only if they contain object field IDs; arrays of scalars and empty objects can omit it, even inside nested arrays. The decoder accepts object fields in any order.
 
 VARIANT local timestamps (`TimestampNTZMicro` and `TimestampNTZNano`) render with six and nine fractional digits respectively, independent of the host time zone. They render without a suffix, for example `2023-07-01T00:00:00.123456`. UTC-adjusted VARIANT timestamps retain the `Z`.
 
@@ -632,7 +627,7 @@ jw, err := parquet.NewJSONWriter(ctx, jsonSchema, fw,
 | `parquet.ValueModeInterpreted` (default) | The canonical text of the logical type: `550e8400-e29b-41d4-a716-446655440000` for `UUID`, `2023-12-25` for `DATE`, `2 mon 3 day 4.500 sec` for `INTERVAL`, Extended JSON for `BSON`. `DATE`, `TIMESTAMP`, `TIME`, `INT96` and `INTERVAL` also accept the bare number their column stores. For `INT96` that number is the whole 96-bit value, not a day: its low eight bytes are nanoseconds within the day and its high four the Julian day, so `12345` is 12,345 nanoseconds on Julian day 0. |
 | `parquet.ValueModeRaw` | The physical value: base64 for every byte-backed column, the underlying number for `INT32` and `INT64` backed ones. |
 
-Values read back render in the same two ways. `ConvertValue` and `ConvertToJSONFriendly` both take the option, and `parquet.ConvertToJSONFriendly(rows, sh, parquet.WithValueMode(parquet.ValueModeRaw))` renders every leaf, including those inside lists, maps, and nested groups, as its physical value instead of its logical reading. Both report a mode outside these two as `ErrUnsupportedValueMode`.
+Values read back render in the same two ways. `ConvertValue` and `ConvertToJSONFriendly` both take the option, and `parquet.ConvertToJSONFriendly(rows, sh, parquet.WithValueMode(parquet.ValueModeRaw))` renders every leaf, including those inside lists, maps, and nested groups, as its physical value instead of its logical reading. A `parquet.Variant` value always decodes to its Go representation in `ConvertToJSONFriendly`, even under `ValueModeRaw`; read into `parquet.Variant` directly to inspect the raw metadata and value bytes. Both report a mode outside these two as `ErrUnsupportedValueMode`.
 
 Three rules hold in both modes. A column annotated `UTF8`, `ENUM`, or `JSON` is text and is stored verbatim, whether the annotation is the converted type or the logical type, since there is nothing to interpret; an unannotated `BYTE_ARRAY` or `FIXED_LEN_BYTE_ARRAY` is base64, matching what the read path renders for it; and `INT96` keeps its own timestamp form in interpreted mode and is base64 in raw mode.
 

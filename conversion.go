@@ -38,24 +38,6 @@ func WKBGeometryType(b []byte) (int32, error) {
 	return kind, nil
 }
 
-// EncodeVariantObject encodes a VARIANT object with distinct field IDs and nonempty encoded values.
-func EncodeVariantObject(ids []uint32, values [][]byte) ([]byte, error) {
-	if len(ids) != len(values) {
-		return nil, fmt.Errorf("VARIANT object has %d field IDs and %d values", len(ids), len(values))
-	}
-	seen := make(map[uint32]struct{}, len(ids))
-	for i, id := range ids {
-		if len(values[i]) == 0 {
-			return nil, fmt.Errorf("VARIANT object field ID %d has an empty encoded value", id)
-		}
-		if _, ok := seen[id]; ok {
-			return nil, fmt.Errorf("VARIANT object has duplicate field ID %d", id)
-		}
-		seen[id] = struct{}{}
-	}
-	return itypes.EncodeVariantObject(ids, values), nil
-}
-
 // ConvertIntegerLogicalValue checks integer width and signedness before rendering.
 func ConvertIntegerLogicalValue(val any, pt *format.Type, it *format.IntType) (any, error) {
 	if it == nil || pt == nil {

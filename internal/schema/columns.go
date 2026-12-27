@@ -1,7 +1,6 @@
 package schema
 
 import (
-	"fmt"
 	"slices"
 
 	"github.com/parquet-tools/parquet/internal/columnpath"
@@ -53,18 +52,4 @@ func (sh *SchemaHandler) MaxRepetitionLevel(index int32) (int32, error) {
 	}
 	_, rl := MaxLevels(sh, index)
 	return rl, nil
-}
-
-// VariantSchema returns a copy of the layout of the VARIANT group at index.
-func (sh *SchemaHandler) VariantSchema(index int32) (*VariantSchemaInfo, error) {
-	if err := checkElement(sh, index); err != nil {
-		return nil, err
-	}
-	info := VariantInfo(sh, index)
-	if info == nil {
-		return nil, fmt.Errorf("%s is not a VARIANT", describe(sh, index))
-	}
-	copied := *info
-	copied.TypedValueIdxs = slices.Clone(info.TypedValueIdxs)
-	return &copied, nil
 }

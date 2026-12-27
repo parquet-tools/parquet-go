@@ -623,15 +623,22 @@ func TestEncodeVariantObject_SizeBits(t *testing.T) {
 		fieldIDs      []uint32
 		values        [][]byte
 		valueMetadata byte
+		wantIDBytes   []byte
 	}{
-		{"one byte each", []uint32{0}, [][]byte{EncodeVariantInt8(1)}, 0x02},
-		{"two byte offsets", []uint32{0}, [][]byte{EncodeVariantString(strings.Repeat("x", 300))}, 0x06},
-		{"two byte field IDs", []uint32{300}, [][]byte{EncodeVariantInt8(1)}, 0x12},
+		{"one byte each", []uint32{0}, [][]byte{EncodeVariantInt8(1)}, 0x02, []byte{0x00}},
+		{"max one byte field ID", []uint32{255}, [][]byte{EncodeVariantNull()}, 0x02, []byte{0xff}},
+		{"two byte offsets", []uint32{0}, [][]byte{EncodeVariantString(strings.Repeat("x", 300))}, 0x06, []byte{0x00}},
+		{"min two byte field ID", []uint32{256}, [][]byte{EncodeVariantNull()}, 0x12, []byte{0x00, 0x01}},
+		{"two byte field IDs", []uint32{300}, [][]byte{EncodeVariantInt8(1)}, 0x12, []byte{0x2c, 0x01}},
+		{"max two byte field ID", []uint32{65535}, [][]byte{EncodeVariantNull()}, 0x12, []byte{0xff, 0xff}},
+		{"min four byte field ID", []uint32{65536}, [][]byte{EncodeVariantNull()}, 0x32, []byte{0x00, 0x00, 0x01, 0x00}},
+		{"max four byte field ID", []uint32{0xffffffff}, [][]byte{EncodeVariantNull()}, 0x32, []byte{0xff, 0xff, 0xff, 0xff}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			encoded := EncodeVariantObject(tc.fieldIDs, tc.values)
 			require.Equal(t, tc.valueMetadata, encoded[0])
+			require.Equal(t, tc.wantIDBytes, encoded[2:2+len(tc.wantIDBytes)])
 		})
 	}
 }
