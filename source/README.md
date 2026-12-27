@@ -22,7 +22,7 @@ Reader cleanup runs even when the close context is canceled. S3 loads default AW
 
 Each adapter has one `NewReader(ctx, ...)` constructor and, except HTTP, one `NewWriter(ctx, ...)` constructor. Adapters that take settings accept typed `With*` options. Callers own any handle they pass to `parquet.NewReader`, `parquet.NewColumnReader`, or a writer constructor; closing the Parquet reader or writer does not close it. On cloud adapters, clients passed via `WithClient` / `WithReadClient` / `WithWriteClient` remain owned by the caller, while default constructors own and close the client they create.
 
-For S3 reads, pass an AWS SDK for Go v2 `*s3.Client` or a [custom client](s3/reader_test.go) with matching `HeadObject` and `GetObject` methods to `WithReadClient`. `NewReader` and `NewWriter` reject a nil client passed with `WithReadClient` or `WithWriteClient` (or via `WithTransferManagerOptions`), including typed nil values. The read client interface is unexported; to name it in your code, declare the two methods in a local interface.
+For S3 reads, pass an AWS SDK for Go v2 `*s3.Client` or a [custom `ReadClient`](s3/reader_test.go) implementation to `WithReadClient`. `NewReader` and `NewWriter` reject a nil client passed with `WithReadClient` or `WithWriteClient` (or via `WithTransferManagerOptions`), including typed nil values.
 
 Available adapters:
 
