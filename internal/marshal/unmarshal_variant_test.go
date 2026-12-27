@@ -704,10 +704,10 @@ func TestUnmarshalVariantCollectionErrors(t *testing.T) {
 	tables, err = encodeRows([]any{row{[]any{"a"}}}, sh)
 	require.NoError(t, err)
 	v := elementAt(t, sh, "v")
-	info := sh.Infos[v]
-	sh.Infos[v] = nil
+	info := schema.Infos(sh)[v]
+	schema.Infos(sh)[v] = nil
 	require.ErrorContains(t, Unmarshal(tables, 0, 1, &dst, sh), fmt.Sprintf("missing schema information at index %d", v))
-	sh.Infos[v] = info
+	schema.Infos(sh)[v] = info
 	// Without its metadata column the VARIANT reads as absent.
 	tables[schema.LeafOrdinal(sh, elementAt(t, sh, "v.metadata"))] = nil
 	require.NoError(t, Unmarshal(tables, 0, 1, &dst, sh))

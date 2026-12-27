@@ -23,7 +23,7 @@ func TestSchemaHandler_GetRootName(t *testing.T) {
 	// A handler carrying only Infos is enough to name the root, and one carrying
 	// only SchemaElements must not index into an empty Infos.
 	infosOnly := &SchemaHandler{
-		Infos: []*Tag{{InName: "Custom_root", ExName: "custom_root"}},
+		infos: []*Tag{{InName: "Custom_root", ExName: "custom_root"}},
 	}
 	elementsOnly := &SchemaHandler{
 		SchemaElements: []*format.SchemaElement{{Name: "custom_root"}},
@@ -32,7 +32,7 @@ func TestSchemaHandler_GetRootName(t *testing.T) {
 	// short-circuited by an emptiness check on the wrong slice.
 	nilInfo := &SchemaHandler{
 		SchemaElements: []*format.SchemaElement{{Name: "custom_root"}},
-		Infos:          []*Tag{nil},
+		infos:          []*Tag{nil},
 	}
 
 	testCases := []struct {
@@ -79,7 +79,7 @@ func TestCheckIndexes(t *testing.T) {
 		}, "schema handler is inconsistent: 2 elements and 3 tags, indexed for 3"},
 		{"tags cut", func(t *testing.T) *SchemaHandler {
 			sh := built(t)
-			sh.Infos = sh.Infos[:1]
+			sh.infos = sh.infos[:1]
 			return sh
 		}, "schema handler is inconsistent: 3 elements and 1 tags, indexed for 3"},
 	}
@@ -221,7 +221,7 @@ func TestSchemaHandler_ValidateEncodingsForDataPageVersion(t *testing.T) {
 }
 
 func TestCheckedNames(t *testing.T) {
-	sh := &SchemaHandler{Infos: []*Tag{{InName: "ID", ExName: "id"}, nil}}
+	sh := &SchemaHandler{infos: []*Tag{{InName: "ID", ExName: "id"}, nil}}
 	for _, tc := range []struct {
 		lookup func(int32) (string, error)
 		want   string
@@ -234,4 +234,7 @@ func TestCheckedNames(t *testing.T) {
 			require.Error(t, err)
 		}
 	}
+	infos := []*Tag{{InName: "A", ExName: "a"}}
+	SetInfos(sh, infos)
+	require.Equal(t, infos, Infos(sh))
 }

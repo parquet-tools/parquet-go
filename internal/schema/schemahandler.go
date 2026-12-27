@@ -10,7 +10,7 @@ import (
 // SchemaHandler holds a Parquet schema tree: its elements, their tags, and indexes over them.
 type SchemaHandler struct {
 	SchemaElements []*format.SchemaElement
-	Infos          []*Tag
+	infos          []*Tag
 
 	// Cached data for performance
 	mapKeyFields []bool
@@ -30,6 +30,16 @@ type SchemaHandler struct {
 	variants         []int32 // VARIANT group indexes in schema order
 }
 
+// Infos returns sh's per-element tag slice for internal packages.
+func Infos(sh *SchemaHandler) []*Tag {
+	return sh.infos
+}
+
+// SetInfos replaces sh's per-element tag slice for internal packages.
+func SetInfos(sh *SchemaHandler, infos []*Tag) {
+	sh.infos = infos
+}
+
 // isLeaf reports whether element i is a column; the root is a group even when it has no children.
 func (sh *SchemaHandler) isLeaf(i int32) bool {
 	return i > 0 && sh.SchemaElements[i].GetNumChildren() == 0
@@ -43,7 +53,7 @@ func (sh *SchemaHandler) GetColumnNum() int64 {
 // ValidateEncodingsForDataPageVersion checks that all field encodings are compatible
 // with the specified data page version. Returns an error if any encoding is incompatible.
 func (sh *SchemaHandler) ValidateEncodingsForDataPageVersion(version int32) error {
-	for i, info := range sh.Infos {
+	for i, info := range sh.infos {
 		if info == nil {
 			continue
 		}
@@ -95,9 +105,9 @@ func CheckIndexes(sh *SchemaHandler) error {
 	if sh == nil || sh.parents == nil {
 		return nil
 	}
-	if n := len(sh.parents); len(sh.SchemaElements) != n || len(sh.Infos) != n {
+	if n := len(sh.parents); len(sh.SchemaElements) != n || len(sh.infos) != n {
 		return fmt.Errorf("schema handler is inconsistent: %d elements and %d tags, indexed for %d",
-			len(sh.SchemaElements), len(sh.Infos), n)
+			len(sh.SchemaElements), len(sh.infos), n)
 	}
 	return nil
 }
@@ -119,10 +129,10 @@ func Variants(sh *SchemaHandler) []int32 {
 }
 
 func (sh *SchemaHandler) fieldInfo(index int32) (*Tag, error) {
-	if sh == nil || index < 0 || int(index) >= len(sh.Infos) || sh.Infos[index] == nil {
+	if sh == nil || index < 0 || int(index) >= len(sh.infos) || sh.infos[index] == nil {
 		return nil, fmt.Errorf("missing schema information at index %d", index)
 	}
-	return sh.Infos[index], nil
+	return sh.infos[index], nil
 }
 
 // GetInName returns the internal field name at a schema index.
@@ -145,16 +155,16 @@ func (sh *SchemaHandler) GetExName(index int32) (string, error) {
 
 // GetRootInName returns the root element's internal name, or "" if there is none.
 func (sh *SchemaHandler) GetRootInName() string {
-	if len(sh.Infos) == 0 || sh.Infos[0] == nil {
+	if len(sh.infos) == 0 || sh.infos[0] == nil {
 		return ""
 	}
-	return sh.Infos[0].InName
+	return sh.infos[0].InName
 }
 
 // GetRootExName returns the root element's external name, or "" if there is none.
 func (sh *SchemaHandler) GetRootExName() string {
-	if len(sh.Infos) == 0 || sh.Infos[0] == nil {
+	if len(sh.infos) == 0 || sh.infos[0] == nil {
 		return ""
 	}
-	return sh.Infos[0].ExName
+	return sh.infos[0].ExName
 }

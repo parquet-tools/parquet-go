@@ -102,7 +102,7 @@ func (pw *ParquetWriter) initBloomFilters() error {
 		return nil
 	}
 	pw.bloomFilters = make(map[int]*bloomfilter.Filter)
-	for i, info := range pw.SchemaHandler.Infos {
+	for i, info := range schema.Infos(pw.SchemaHandler) {
 		if info == nil {
 			continue
 		}

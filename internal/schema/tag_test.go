@@ -182,7 +182,7 @@ func TestGetValueTagMap(t *testing.T) {
 	}
 }
 
-func TestNewSchemaElementFromTagMap(t *testing.T) {
+func TestBuilderElement(t *testing.T) {
 	testCases := map[string]struct {
 		tag      Tag
 		expected format.SchemaElement
@@ -878,7 +878,7 @@ func TestNewSchemaElementFromTagMap(t *testing.T) {
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			actual, err := NewSchemaElementFromTagMap(&tc.tag)
+			actual, err := builder{}.element(&tc.tag)
 			if tc.errMsg == "" {
 				require.NoError(t, err)
 				require.Equal(t, tc.expected, *actual)
@@ -890,7 +890,7 @@ func TestNewSchemaElementFromTagMap(t *testing.T) {
 	}
 }
 
-func TestNewSchemaElementFromTagMap_FixedWidthDefaults(t *testing.T) {
+func TestBuilderElement_FixedWidthDefaults(t *testing.T) {
 	testCases := map[string]struct {
 		tag      string
 		expected int32
@@ -957,7 +957,7 @@ func TestNewSchemaElementFromTagMap_FixedWidthDefaults(t *testing.T) {
 			require.NoError(t, err)
 			declared := tag.Length
 
-			schema, err := NewSchemaElementFromTagMap(tag)
+			schema, err := builder{}.element(tag)
 			if tc.errMsg != "" {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), tc.errMsg)
@@ -1436,7 +1436,7 @@ func TestStringToVariableName(t *testing.T) {
 	}
 }
 
-func TestNewSchemaElementFromTagMap_Errors(t *testing.T) {
+func TestBuilderElement_Errors(t *testing.T) {
 	t.Run("invalid convertedtype returns error", func(t *testing.T) {
 		tag := &Tag{
 			fieldAttr: fieldAttr{
@@ -1444,7 +1444,7 @@ func TestNewSchemaElementFromTagMap_Errors(t *testing.T) {
 				convertedType: "INVALID_CONVERTED_TYPE",
 			},
 		}
-		schema, err := NewSchemaElementFromTagMap(tag)
+		schema, err := builder{}.element(tag)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "with convertedtype [INVALID_CONVERTED_TYPE]")
 		require.Nil(t, schema)
@@ -1567,24 +1567,6 @@ func TestBloomFilterConfig(t *testing.T) {
 		})
 	}
 
-	t.Run("set-matches-tag", func(t *testing.T) {
-		tagged, err := StringToTag("name=col, type=INT64, bloomfilter=true, bloomfiltersize=4096")
-		require.NoError(t, err)
-
-		built := &Tag{}
-		built.SetBloomFilter(true, 4096)
-
-		enabled, size := built.BloomFilterConfig()
-		taggedEnabled, taggedSize := tagged.BloomFilterConfig()
-		require.Equal(t, taggedEnabled, enabled)
-		require.Equal(t, taggedSize, size)
-
-		built.SetBloomFilter(false, 0)
-		enabled, size = built.BloomFilterConfig()
-		require.False(t, enabled)
-		require.Zero(t, size)
-	})
-
 	t.Run("key-and-value-tags", func(t *testing.T) {
 		tag, err := StringToTag("name=m, type=MAP, keytype=BYTE_ARRAY, keybloomfilter=true, keybloomfiltersize=2048, valuetype=INT64, valuebloomfilter=true")
 		require.NoError(t, err)
@@ -1600,20 +1582,13 @@ func TestBloomFilterConfig(t *testing.T) {
 		// the embedded attributes describe the map itself, which carries no filter
 		enabled, _ = tag.BloomFilterConfig()
 		require.False(t, enabled)
-	})
 
-	// Key and Value attributes become the physical child columns, so a programmatic setting has to
-	// survive that copy to reach the writer.
-	t.Run("set-on-key-and-value", func(t *testing.T) {
-		built := &Tag{}
-		built.Key.SetBloomFilter(true, 2048)
-		built.Value.SetBloomFilter(true, 0)
-
-		enabled, size := GetKeyTagMap(built).BloomFilterConfig()
+		// Key and Value attributes become the physical child columns, so the setting must survive copy.
+		enabled, size = GetKeyTagMap(tag).BloomFilterConfig()
 		require.True(t, enabled)
 		require.Equal(t, int32(2048), size)
 
-		enabled, size = GetValueTagMap(built).BloomFilterConfig()
+		enabled, size = GetValueTagMap(tag).BloomFilterConfig()
 		require.True(t, enabled)
 		require.Zero(t, size)
 	})

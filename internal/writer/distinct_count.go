@@ -30,7 +30,7 @@ func (pw *ParquetWriter) applyDistinctCount(leaf int, chunk *layout.Chunk) error
 	if !ok || chunk == nil || chunk.ChunkHeader == nil || chunk.ChunkHeader.MetaData == nil {
 		return nil
 	}
-	if info := pw.SchemaHandler.Infos[schema.Leaves(pw.SchemaHandler)[leaf]]; info != nil && info.OmitStats {
+	if info := schema.Infos(pw.SchemaHandler)[schema.Leaves(pw.SchemaHandler)[leaf]]; info != nil && info.OmitStats {
 		return nil
 	}
 	md := chunk.ChunkHeader.MetaData

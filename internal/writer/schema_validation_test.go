@@ -336,10 +336,9 @@ func TestValidateValueEncodings_MissingInfos(t *testing.T) {
 		{Name: "a", Type: common.ToPtr(format.Type_BOOLEAN)},
 		{Name: "b", Type: common.ToPtr(format.Type_BOOLEAN)},
 	}
-	pw := &ParquetWriter{SchemaHandler: &schema.SchemaHandler{
-		SchemaElements: elements,
-		Infos:          []*schema.Tag{{}, nil},
-	}}
+	sh := &schema.SchemaHandler{SchemaElements: elements}
+	schema.SetInfos(sh, []*schema.Tag{{}, nil})
+	pw := &ParquetWriter{SchemaHandler: sh}
 	require.NoError(t, pw.validateValueEncodings())
 }
 
@@ -349,13 +348,14 @@ func TestValidateValueEncodings_BitPackedOnAnyType(t *testing.T) {
 		t.Run(typ.String(), func(t *testing.T) {
 			info := &schema.Tag{}
 			info.Encoding = format.Encoding_BIT_PACKED
-			pw := &ParquetWriter{SchemaHandler: &schema.SchemaHandler{
+			sh := &schema.SchemaHandler{
 				SchemaElements: []*format.SchemaElement{
 					{Name: "parquet_go_root", NumChildren: common.ToPtr(int32(1))},
 					{Name: "v", Type: common.ToPtr(typ)},
 				},
-				Infos: []*schema.Tag{{}, info},
-			}}
+			}
+			schema.SetInfos(sh, []*schema.Tag{{}, info})
+			pw := &ParquetWriter{SchemaHandler: sh}
 			require.ErrorContains(t, pw.validateValueEncodings(), "column [v]: BIT_PACKED encoding is not supported for writes")
 		})
 	}

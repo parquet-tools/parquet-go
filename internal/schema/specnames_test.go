@@ -116,7 +116,7 @@ func TestUseSpecNamesList(t *testing.T) {
 			require.NoError(t, err)
 			UseSpecNames(sh)
 			var got []string
-			for _, info := range sh.Infos {
+			for _, info := range sh.infos {
 				got = append(got, info.ExName)
 			}
 			require.Equal(t, tt.want, got)

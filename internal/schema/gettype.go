@@ -56,7 +56,7 @@ func (sh *SchemaHandler) isValidVariantSchema(idx int32, children []int32) bool 
 			continue
 		}
 		child := sh.SchemaElements[childIdx]
-		childName := sh.Infos[childIdx].InName
+		childName := sh.infos[childIdx].InName
 
 		switch {
 		case strings.EqualFold(childName, "Metadata"):
@@ -89,7 +89,7 @@ func (sh *SchemaHandler) getVariantSchemaInfo(idx int32, children []int32) *Vari
 
 	for _, childIdx := range children {
 		child := sh.SchemaElements[childIdx]
-		childName := sh.Infos[childIdx].InName
+		childName := sh.infos[childIdx].InName
 
 		if strings.EqualFold(childName, "Metadata") {
 			info.MetadataIdx = childIdx
@@ -203,8 +203,8 @@ func IsListAnnotated(elem *format.SchemaElement) bool {
 func (sh *SchemaHandler) isListSchema(idx int32, elements [][]int32) bool {
 	// The structural rule decides; the internal names are what unmarshaling walks.
 	wrapperIdx, ok := sh.listWrapperIndex(idx, elements)
-	return ok && sh.Infos[wrapperIdx].InName == "List" &&
-		sh.Infos[elements[wrapperIdx][0]].InName == "Element"
+	return ok && sh.infos[wrapperIdx].InName == "List" &&
+		sh.infos[elements[wrapperIdx][0]].InName == "Element"
 }
 
 // IsMapAnnotated reports whether elem carries the MAP annotation in either spelling.
@@ -256,22 +256,22 @@ func LegacyListElement(sh *SchemaHandler, idx int32) (int32, bool) {
 func (sh *SchemaHandler) isMapSchema(idx int32, elements [][]int32) bool {
 	// As for LIST, structure decides and unmarshaling walks the internal names; a key alone has no Go map type.
 	kvIdx, ok := sh.mapKeyValueIndex(idx, elements)
-	return ok && len(elements[kvIdx]) == 2 && sh.Infos[kvIdx].InName == "Key_value" &&
-		sh.Infos[elements[kvIdx][0]].InName == "Key" &&
-		sh.Infos[elements[kvIdx][1]].InName == "Value"
+	return ok && len(elements[kvIdx]) == 2 && sh.infos[kvIdx].InName == "Key_value" &&
+		sh.infos[elements[kvIdx][0]].InName == "Key" &&
+		sh.infos[elements[kvIdx][1]].InName == "Value"
 }
 
 func (sh *SchemaHandler) resolveStructType(idx int32, elements [][]int32, elementTypes []reflect.Type, rT *format.FieldRepetitionType) reflect.Type {
 	fields := make([]reflect.StructField, 0, len(elements[idx]))
 	keys := sh.jsonKeys(elements[idx])
 	for i, ci := range elements[idx] {
-		if sh.Infos[ci].InName == "" {
+		if sh.infos[ci].InName == "" {
 			// reflect.StructOf panics on empty field names; signal corrupt schema
 			// via nil so GetType can surface a proper error.
 			return nil
 		}
 		fields = append(fields, reflect.StructField{
-			Name: sh.Infos[ci].InName,
+			Name: sh.infos[ci].InName,
 			Type: typeOrAny(elementTypes[ci]),
 			Tag:  jsonKeyTags(keys[i]),
 		})

@@ -40,7 +40,7 @@ func TestCreateVariantSchema_StructBacked(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 4, len(sh.SchemaElements))
 		// Value field (index 3) must be OPTIONAL because it's a pointer
-		require.Equal(t, format.FieldRepetitionType_OPTIONAL, sh.Infos[3].RepetitionType)
+		require.Equal(t, format.FieldRepetitionType_OPTIONAL, sh.infos[3].RepetitionType)
 	})
 
 	t.Run("invalid_tag_in_variant_struct_returns_error", func(t *testing.T) {
@@ -157,7 +157,7 @@ func TestTaggedStructFields_Embedded(t *testing.T) {
 	require.NoError(t, err)
 	var names []string
 	for _, idx := range Children(sh, 0) {
-		names = append(names, sh.Infos[idx].ExName)
+		names = append(names, sh.infos[idx].ExName)
 	}
 	require.Equal(t, []string{"id", "secret", "tagged", "name"}, names)
 	// Shadowed Name keeps the outer INT64 type, and Tagged remains a nested group.
@@ -200,7 +200,7 @@ func TestTaggedStructFields_Embedded(t *testing.T) {
 	require.NoError(t, err)
 	var vnames []string
 	for _, idx := range Children(vsh, 1) {
-		vnames = append(vnames, vsh.Infos[idx].ExName)
+		vnames = append(vnames, vsh.infos[idx].ExName)
 	}
 	require.Equal(t, []string{"metadata", "value"}, vnames)
 }

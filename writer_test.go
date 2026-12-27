@@ -440,10 +440,12 @@ func TestBaseWriter(t *testing.T) {
 			require.Equal(t, "second", w.Footer().KeyValueMetadata[0].Key)
 			require.NoError(t, w.SetKeyValueMetadata(nil))
 			require.Nil(t, w.Footer().KeyValueMetadata)
-			w.Schema().Infos[1].ExName = "changed"
+			snap := w.Schema()
+			origName := snap.SchemaElements[1].Name
+			snap.SchemaElements[1].Name = "changed"
 			w.Footer().Schema[1].Type = nil
 			require.NotNil(t, w.Schema().SchemaElements[1].Type)
-			require.Equal(t, "id", w.Schema().Infos[1].ExName)
+			require.Equal(t, origName, w.Schema().SchemaElements[1].Name)
 
 			// Flush cuts a row group at each call.
 			require.NoError(t, writeRow(1))
@@ -624,13 +626,6 @@ func TestWriterOwnsSchema(t *testing.T) {
 			if input != "struct" {
 				require.Equal(t, int8(32), w.Schema().SchemaElements[1].LogicalType.INTEGER.BitWidth)
 			}
-			if input == "handler" {
-				*sh.Infos[1].CompressionLevel = 9
-				*sh.Infos[1].CompressionCodec = format.CompressionCodec_SNAPPY
-				require.Equal(t, 1, *w.Schema().Infos[1].CompressionLevel)
-				require.Equal(t, format.CompressionCodec_GZIP, *w.Schema().Infos[1].CompressionCodec)
-				require.Equal(t, format.Encoding_RLE_DICTIONARY, w.Schema().Infos[1].Encoding)
-			}
 			for _, n := range []int32{1, 2, 3} {
 				require.NoError(t, w.Write(ctx, row{n}))
 				footer := w.Footer()
@@ -639,7 +634,7 @@ func TestWriterOwnsSchema(t *testing.T) {
 				schema.SchemaElements[1].Type = nil
 				schema.SchemaElements[1].LogicalType = &format.LogicalType{STRING: format.NewStringType()}
 				footer.Schema[0].NumChildren = nil
-				schema.Infos[1].ExName = "changed"
+				schema.SchemaElements[1].Name = "changed"
 				require.Equal(t, format.Type_INT32, w.Footer().Schema[1].GetType())
 				require.Equal(t, []parquet.ColumnPath{{"x"}}, w.Schema().Columns())
 				if n == 2 {
@@ -651,6 +646,11 @@ func TestWriterOwnsSchema(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, r.Close()) }()
 			require.Len(t, r.Footer().RowGroups, 2)
+			if input == "handler" {
+				md := r.Footer().RowGroups[0].Columns[0].MetaData
+				require.Equal(t, format.CompressionCodec_GZIP, md.Codec)
+				require.Contains(t, md.Encodings, format.Encoding_RLE_DICTIONARY)
+			}
 			got := make([]row, 3)
 			_, err = r.Read(ctx, got)
 			require.NoError(t, err)

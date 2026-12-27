@@ -33,10 +33,6 @@ func applyFixedTypeLength(schema *format.SchemaElement, info *Tag) {
 	schema.TypeLength = &width
 }
 
-func NewSchemaElementFromTagMap(info *Tag) (*format.SchemaElement, error) {
-	return builder{}.element(info)
-}
-
 func (b builder) element(info *Tag) (*format.SchemaElement, error) {
 	schema := format.NewSchemaElement()
 	schema.Name = info.InName

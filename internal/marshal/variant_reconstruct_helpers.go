@@ -163,7 +163,7 @@ func elementFromMap(elementMap map[string]any, metadata []byte) any {
 // indexShreddedPrimitive records a typed_value leaf's converter, so a refused type fails before any row is read.
 func (r *variantReconstructor) indexShreddedPrimitive(leaf int) error {
 	index := schema.Leaves(r.SchemaHandler)[leaf]
-	if !isTypedValueName(r.SchemaHandler.Infos[index].InName) {
+	if !isTypedValueName(schema.Infos(r.SchemaHandler)[index].InName) {
 		return nil
 	}
 	primitive, err := types.NewShreddedPrimitive(r.SchemaHandler.SchemaElements[index])

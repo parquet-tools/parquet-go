@@ -158,11 +158,11 @@ func lowerNames(names []string) []string {
 
 // sameTree reports whether a and b hold the same tree under the same file names.
 func sameTree(a, b *schema.SchemaHandler) bool {
-	if len(a.SchemaElements) != len(b.SchemaElements) || len(a.Infos) != len(b.Infos) {
+	if len(a.SchemaElements) != len(b.SchemaElements) || len(schema.Infos(a)) != len(schema.Infos(b)) {
 		return false
 	}
-	for i, info := range a.Infos {
-		other := b.Infos[i]
+	for i, info := range schema.Infos(a) {
+		other := schema.Infos(b)[i]
 		if info == nil || other == nil || info.ExName != other.ExName ||
 			a.SchemaElements[i].GetNumChildren() != b.SchemaElements[i].GetNumChildren() {
 			return false

@@ -22,7 +22,7 @@ func TestNewSchemaHandlerFromSchemaHandlerWithError(t *testing.T) {
 		{name: "missing-child", handler: &SchemaHandler{SchemaElements: []*format.SchemaElement{{Name: "root", NumChildren: common.ToPtr(int32(1))}}}, errMsg: "unfulfilled child"},
 		{name: "trailing-element", handler: &SchemaHandler{SchemaElements: []*format.SchemaElement{{Name: "root"}, {Name: "extra"}}}, errMsg: "outside the root subtree"},
 		{name: "missing-infos", handler: &SchemaHandler{SchemaElements: []*format.SchemaElement{{Name: "root"}}}, errMsg: "schema info count"},
-		{name: "nil-info", handler: &SchemaHandler{SchemaElements: []*format.SchemaElement{{Name: "root"}}, Infos: []*Tag{nil}}, errMsg: "schema info 0 is nil"},
+		{name: "nil-info", handler: &SchemaHandler{SchemaElements: []*format.SchemaElement{{Name: "root"}}, infos: []*Tag{nil}}, errMsg: "schema info 0 is nil"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -38,7 +38,7 @@ func TestNewSchemaHandlerFromSchemaHandlerWithError(t *testing.T) {
 	copied, err := NewSchemaHandlerFromSchemaHandler(original)
 	require.NoError(t, err)
 	require.Equal(t, newSchemaHandlerFromSchemaHandler(original), copied)
-	require.NotSame(t, original.Infos[1], copied.Infos[1])
+	require.NotSame(t, original.infos[1], copied.infos[1])
 }
 
 func TestNewSchemaHandlerFromSchemaHandler(t *testing.T) {
@@ -96,7 +96,7 @@ func TestNewSchemaHandlerFromSchemaHandlerWithErrorNames(t *testing.T) {
 					{Name: "value", Type: common.ToPtr(format.Type_INT32)},
 					{Name: "other", Type: common.ToPtr(format.Type_INT32)},
 				},
-				Infos: tt.infos,
+				infos: tt.infos,
 			}
 			rebuilt, err := NewSchemaHandlerFromSchemaHandler(original)
 			if tt.errMsg != "" {
@@ -131,10 +131,14 @@ func TestWriterSnapshot(t *testing.T) {
 	sh, err := NewSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[{"Tag":"name=x,type=INT32,compression=GZIP:1,omitstats=true"}]}`)
 	require.NoError(t, err)
 	snap := Snapshot(sh)
-	require.True(t, snap.Infos[1].OmitStats)
-	require.NotSame(t, sh.Infos[1].CompressionLevel, snap.Infos[1].CompressionLevel)
-	require.NotSame(t, sh.Infos[1].CompressionCodec, snap.Infos[1].CompressionCodec)
+	require.True(t, snap.infos[1].OmitStats)
+	require.NotSame(t, sh.infos[1], snap.infos[1])
+	require.NotSame(t, sh.infos[1].CompressionLevel, snap.infos[1].CompressionLevel)
+	require.NotSame(t, sh.infos[1].CompressionCodec, snap.infos[1].CompressionCodec)
 	require.NotSame(t, sh.SchemaElements[1].Type, snap.SchemaElements[1].Type)
 	require.Equal(t, sh.Columns(), snap.Columns())
 	require.Equal(t, goPath(sh, 1), goPath(snap, 1))
+	snap.infos[1].ExName = "mutated"
+	snap.infos[1] = nil
+	require.Equal(t, "x", sh.infos[1].ExName)
 }

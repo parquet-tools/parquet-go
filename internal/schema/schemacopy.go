@@ -16,10 +16,10 @@ func NewSchemaHandlerFromSchemaHandler(sh *SchemaHandler) (*SchemaHandler, error
 	if err := schematree.Validate(sh.SchemaElements); err != nil {
 		return nil, err
 	}
-	if len(sh.Infos) != len(sh.SchemaElements) {
-		return nil, fmt.Errorf("schema info count %d does not match element count %d", len(sh.Infos), len(sh.SchemaElements))
+	if len(sh.infos) != len(sh.SchemaElements) {
+		return nil, fmt.Errorf("schema info count %d does not match element count %d", len(sh.infos), len(sh.SchemaElements))
 	}
-	for i, info := range sh.Infos {
+	for i, info := range sh.infos {
 		if info == nil {
 			return nil, fmt.Errorf("schema info %d is nil", i)
 		}
@@ -47,11 +47,11 @@ func Snapshot(sh *SchemaHandler) *SchemaHandler {
 func newSchemaHandlerFromSchemaHandler(sh *SchemaHandler) *SchemaHandler {
 	schemaHandler := &SchemaHandler{
 		SchemaElements: common.CloneMetadata(sh.SchemaElements),
-		Infos:          make([]*Tag, len(sh.SchemaElements)),
+		infos:          make([]*Tag, len(sh.SchemaElements)),
 	}
 	for i := range len(sh.SchemaElements) {
-		schemaHandler.Infos[i] = new(Tag)
-		DeepCopy(sh.Infos[i], schemaHandler.Infos[i])
+		schemaHandler.infos[i] = new(Tag)
+		DeepCopy(sh.infos[i], schemaHandler.infos[i])
 	}
 	schemaHandler.buildIndexes()
 	return schemaHandler

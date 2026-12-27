@@ -146,7 +146,7 @@ func (pw *ParquetWriter) buildColumnCompressors() error {
 	}
 
 	shared := make(map[columnCompressorKey]*compress.Compressor)
-	for idx, info := range pw.SchemaHandler.Infos {
+	for idx, info := range schema.Infos(pw.SchemaHandler) {
 		if info == nil || info.CompressionCodec == nil {
 			continue
 		}

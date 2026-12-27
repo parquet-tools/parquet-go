@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/parquet-tools/parquet/internal/cycle"
+	"github.com/parquet-tools/parquet/internal/schema"
 )
 
 func (re *RowEncoder) encodeStruct(cn *compiledNode, val reflect.Value, dl, rl int32, guard *cycle.Guard) error {
@@ -156,7 +157,7 @@ func (re *RowEncoder) unknownMapKey(cn *compiledNode, val reflect.Value) error {
 func (re *RowEncoder) goNameFor(cn *compiledNode, key string) (string, bool) {
 	var exact, folded []string
 	for _, child := range cn.childrenList {
-		if key == re.sh.Infos[child.idx].ExName {
+		if key == schema.Infos(re.sh)[child.idx].ExName {
 			exact = append(exact, child.inName)
 		}
 		if strings.EqualFold(key, child.inName) {

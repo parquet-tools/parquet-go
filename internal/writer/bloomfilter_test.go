@@ -11,7 +11,6 @@ import (
 
 	"github.com/parquet-tools/parquet/format"
 	"github.com/parquet-tools/parquet/internal/bloomfilter"
-	"github.com/parquet-tools/parquet/internal/common"
 	"github.com/parquet-tools/parquet/internal/layout"
 	"github.com/parquet-tools/parquet/internal/pio"
 	"github.com/parquet-tools/parquet/internal/reader"
@@ -21,12 +20,12 @@ import (
 // bloomSchema returns a schema of one INT64 column, col, whose bloom filter is enabled or not.
 func bloomSchema(t *testing.T, enabled bool, size int32) *schema.SchemaHandler {
 	t.Helper()
-	sh, err := schema.NewSchemaHandlerFromSchemaList([]*format.SchemaElement{
-		{Name: "root", NumChildren: common.ToPtr(int32(1))},
-		{Name: "col", Type: common.ToPtr(format.Type_INT64), RepetitionType: common.ToPtr(format.FieldRepetitionType_REQUIRED)},
-	})
+	tag := fmt.Sprintf("name=col, type=INT64, bloomfilter=%t", enabled)
+	if size != 0 {
+		tag += fmt.Sprintf(", bloomfiltersize=%d", size)
+	}
+	sh, err := schema.NewSchemaHandlerFromJSON(fmt.Sprintf(`{"Tag":"name=root","Fields":[{"Tag":%q}]}`, tag))
 	require.NoError(t, err)
-	sh.Infos[1].SetBloomFilter(enabled, size)
 	return sh
 }
 
@@ -69,7 +68,7 @@ func TestInitBloomFilters(t *testing.T) {
 
 	t.Run("nil_info_skipped", func(t *testing.T) {
 		pw := makeBloomPW(t, 0)
-		pw.SchemaHandler.Infos[0] = nil
+		schema.Infos(pw.SchemaHandler)[0] = nil
 		require.NoError(t, pw.initBloomFilters())
 		require.Len(t, pw.bloomFilters, 1)
 	})
@@ -79,7 +78,7 @@ func TestInitBloomFilters(t *testing.T) {
 		sh, err := schema.NewSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[
 			{"Tag":"name=g, bloomfilter=true","Fields":[{"Tag":"name=col, type=INT64"}]}]}`)
 		require.NoError(t, err)
-		enabled, _ := sh.Infos[1].BloomFilterConfig()
+		enabled, _ := schema.Infos(sh)[1].BloomFilterConfig()
 		require.True(t, enabled)
 		pw := &ParquetWriter{SchemaHandler: sh}
 		require.NoError(t, pw.initBloomFilters())

@@ -431,7 +431,7 @@ func writeLegacyBoolParquet(t *testing.T, enc format.Encoding, pageVersion int32
 	var buf bytes.Buffer
 	pw, err := writer.NewParquetWriter(context.Background(), &buf, new(plainBool), writer.WithNP(1), writer.WithDataPageVersion(pageVersion))
 	require.NoError(t, err)
-	pw.SchemaHandler.Infos[1].Encoding = enc
+	schema.Infos(pw.SchemaHandler)[1].Encoding = enc
 	for _, v := range []bool{true, false, true} {
 		require.NoError(t, pw.Write(context.Background(), plainBool{Value: v}))
 	}
@@ -1397,7 +1397,7 @@ func TestDuplicateLeafNames(t *testing.T) {
 		row := reflect.ValueOf(rows[0])
 		for i, name := range []string{"Foo_1", "Foo_2", "Bar"} {
 			require.Equal(t, int64(i+1), row.FieldByName(name).Int())
-			require.Equal(t, name, pr.SchemaHandler.Infos[schema.Leaves(pr.SchemaHandler)[i]].InName)
+			require.Equal(t, name, schema.Infos(pr.SchemaHandler)[schema.Leaves(pr.SchemaHandler)[i]].InName)
 			require.Equal(t, i, pr.ColumnBuffers[i].leafOrdinal)
 		}
 	})

@@ -204,27 +204,27 @@ func TestNewSchemaHandlerFromJSON(t *testing.T) {
 				require.Equal(t, 4, len(handler.SchemaElements))
 				// Metadata child
 				require.Equal(t, "Metadata", handler.SchemaElements[2].Name)
-				require.Equal(t, "PLAIN", handler.Infos[2].Encoding.String())
-				require.NotNil(t, handler.Infos[2].CompressionCodec)
-				require.Equal(t, "GZIP", handler.Infos[2].CompressionCodec.String())
+				require.Equal(t, "PLAIN", handler.infos[2].Encoding.String())
+				require.NotNil(t, handler.infos[2].CompressionCodec)
+				require.Equal(t, "GZIP", handler.infos[2].CompressionCodec.String())
 
 				// Value child
 				require.Equal(t, "Value", handler.SchemaElements[3].Name)
-				require.Equal(t, "PLAIN", handler.Infos[3].Encoding.String())
-				require.NotNil(t, handler.Infos[3].CompressionCodec)
-				require.Equal(t, "GZIP", handler.Infos[3].CompressionCodec.String())
+				require.Equal(t, "PLAIN", handler.infos[3].Encoding.String())
+				require.NotNil(t, handler.infos[3].CompressionCodec)
+				require.Equal(t, "GZIP", handler.infos[3].CompressionCodec.String())
 			}
 
 			if tt.name == "variant_with_compression_level" {
 				require.Equal(t, 4, len(handler.SchemaElements))
-				require.NotNil(t, handler.Infos[2].CompressionCodec)
-				require.Equal(t, "ZSTD", handler.Infos[2].CompressionCodec.String())
-				require.NotNil(t, handler.Infos[2].CompressionLevel)
-				require.Equal(t, 3, *handler.Infos[2].CompressionLevel)
-				require.NotNil(t, handler.Infos[3].CompressionCodec)
-				require.Equal(t, "ZSTD", handler.Infos[3].CompressionCodec.String())
-				require.NotNil(t, handler.Infos[3].CompressionLevel)
-				require.Equal(t, 3, *handler.Infos[3].CompressionLevel)
+				require.NotNil(t, handler.infos[2].CompressionCodec)
+				require.Equal(t, "ZSTD", handler.infos[2].CompressionCodec.String())
+				require.NotNil(t, handler.infos[2].CompressionLevel)
+				require.Equal(t, 3, *handler.infos[2].CompressionLevel)
+				require.NotNil(t, handler.infos[3].CompressionCodec)
+				require.Equal(t, "ZSTD", handler.infos[3].CompressionCodec.String())
+				require.NotNil(t, handler.infos[3].CompressionLevel)
+				require.Equal(t, 3, *handler.infos[3].CompressionLevel)
 			}
 		})
 	}
@@ -280,7 +280,7 @@ func TestNewSchemaHandlerFromJSONPaths(t *testing.T) {
 // requirePathsMatchInfos checks that elements and both name indexes name each field as its Infos entry does.
 func requirePathsMatchInfos(t *testing.T, sh *SchemaHandler) {
 	t.Helper()
-	for idx, info := range sh.Infos {
+	for idx, info := range sh.infos {
 		require.Equal(t, info.InName, sh.SchemaElements[idx].Name)
 		inPath := goPath(sh, int32(idx))
 		require.Equal(t, int32(idx), goLookup(sh, inPath))
