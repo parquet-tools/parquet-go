@@ -3,19 +3,17 @@ package schema
 import (
 	"fmt"
 	"reflect"
-	"strings"
 
 	"github.com/parquet-tools/parquet/format"
 	"github.com/parquet-tools/parquet/internal/types"
 )
 
-// VariantSchemaInfo contains information about a VARIANT schema, including
-// whether it's shredded and the indices of its component columns.
+// VariantSchemaInfo describes a VARIANT group and the indexes of its children.
 type VariantSchemaInfo struct {
-	MetadataIdx    int32   // Index of the metadata column (always present, required)
-	ValueIdx       int32   // Index of the value column (-1 if absent in shredded variant)
-	TypedValueIdxs []int32 // Indices of typed_value columns (empty if not shredded)
-	IsShredded     bool    // True if the variant has typed_value columns
+	MetadataIdx   int32 // Index of the REQUIRED BYTE_ARRAY metadata child
+	ValueIdx      int32 // Index of the BYTE_ARRAY value child, or -1 if absent
+	TypedValueIdx int32 // Index of the OPTIONAL typed_value child, or -1 if absent
+	IsShredded    bool  // True if typed_value is present or value is OPTIONAL
 }
 
 // isVariantMetadataChild reports whether child is a VARIANT's REQUIRED BYTE_ARRAY metadata.
@@ -36,82 +34,57 @@ func isOptionalChild(child *format.SchemaElement) bool {
 	return child.RepetitionType != nil && *child.RepetitionType == format.FieldRepetitionType_OPTIONAL
 }
 
-// isValidVariantSchema reports whether the element at idx is a VARIANT group: REQUIRED binary
-// metadata, binary value, OPTIONAL when shredded, and an optional typed_value.
+// isValidVariantSchema reports whether the element at idx is a VARIANT group per the Parquet spec.
 func (sh *SchemaHandler) isValidVariantSchema(idx int32, children []int32) bool {
-	elem := sh.SchemaElements[idx]
-
-	if elem.LogicalType == nil || elem.LogicalType.VARIANT == nil {
-		return false
-	}
-	if len(children) < 2 {
-		return false
-	}
-
-	hasMetadata := false
-	hasValueOrTyped := false
-
-	for _, childIdx := range children {
-		if int(childIdx) >= len(sh.SchemaElements) {
-			continue
-		}
-		child := sh.SchemaElements[childIdx]
-		childName := sh.infos[childIdx].InName
-
-		switch {
-		case strings.EqualFold(childName, "Metadata"):
-			hasMetadata = isVariantMetadataChild(child)
-		case strings.EqualFold(childName, "Value"):
-			hasValueOrTyped = isVariantValueChild(child)
-		default:
-			if isOptionalChild(child) {
-				hasValueOrTyped = true
-			}
-		}
-	}
-
-	return hasMetadata && hasValueOrTyped
+	return sh.getVariantSchemaInfo(idx, children) != nil
 }
 
-// getVariantSchemaInfo extracts detailed information about a variant schema.
-// Returns nil if the schema at idx is not a valid variant schema.
+// getVariantSchemaInfo returns the layout of the VARIANT group at idx, or nil if invalid.
 func (sh *SchemaHandler) getVariantSchemaInfo(idx int32, children []int32) *VariantSchemaInfo {
-	if !sh.isValidVariantSchema(idx, children) {
+	elem := sh.SchemaElements[idx]
+	if elem.LogicalType == nil || elem.LogicalType.VARIANT == nil || len(children) < 2 {
 		return nil
 	}
 
 	info := &VariantSchemaInfo{
-		MetadataIdx:    -1,
-		ValueIdx:       -1,
-		TypedValueIdxs: []int32{},
-		IsShredded:     false,
+		MetadataIdx:   -1,
+		ValueIdx:      -1,
+		TypedValueIdx: -1,
 	}
 
 	for _, childIdx := range children {
+		if childIdx < 0 || int(childIdx) >= len(sh.SchemaElements) || int(childIdx) >= len(sh.infos) || sh.infos[childIdx] == nil {
+			continue
+		}
 		child := sh.SchemaElements[childIdx]
-		childName := sh.infos[childIdx].InName
-
-		if strings.EqualFold(childName, "Metadata") {
+		switch sh.infos[childIdx].ExName {
+		case "metadata":
+			if info.MetadataIdx >= 0 || !isVariantMetadataChild(child) {
+				return nil
+			}
 			info.MetadataIdx = childIdx
-		} else if strings.EqualFold(childName, "Value") {
+		case "value":
+			if info.ValueIdx >= 0 || !isVariantValueChild(child) {
+				return nil
+			}
 			info.ValueIdx = childIdx
-			if child.RepetitionType != nil && *child.RepetitionType == format.FieldRepetitionType_OPTIONAL {
+			if *child.RepetitionType == format.FieldRepetitionType_OPTIONAL {
 				info.IsShredded = true
 			}
-		} else if strings.EqualFold(childName, "Typed_value") {
-			if child.RepetitionType != nil && *child.RepetitionType == format.FieldRepetitionType_OPTIONAL {
-				info.TypedValueIdxs = append(info.TypedValueIdxs, childIdx)
-				info.IsShredded = true
+		case "typed_value":
+			if info.TypedValueIdx >= 0 || !isOptionalChild(child) {
+				return nil
 			}
-		} else {
-			// Any other optional field is a shredded field
-			if child.RepetitionType != nil && *child.RepetitionType == format.FieldRepetitionType_OPTIONAL {
-				info.TypedValueIdxs = append(info.TypedValueIdxs, childIdx)
-				info.IsShredded = true
-			}
+			info.TypedValueIdx = childIdx
+			info.IsShredded = true
+		default:
+			return nil
 		}
 	}
 
+	if info.MetadataIdx < 0 || (info.ValueIdx < 0 && info.TypedValueIdx < 0) {
+		return nil
+	}
 	return info
 }
 

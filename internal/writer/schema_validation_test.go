@@ -735,14 +735,14 @@ func TestWriterRejectsShreddedOrIncompleteVariants(t *testing.T) {
 				{Name: "value", RepetitionType: &req, Type: &ba},
 				{Name: "extra", RepetitionType: &req, Type: &i64},
 			}),
-			errMsg: "VARIANT write requires exactly two REQUIRED BYTE_ARRAY children named metadata and value",
+			errMsg: "VARIANT write requires REQUIRED BYTE_ARRAY metadata and value children",
 		},
 		"wrong-child-name-case": {
 			elements: variantElements([]*format.SchemaElement{
 				{Name: "Metadata", RepetitionType: &req, Type: &ba},
 				{Name: "Value", RepetitionType: &req, Type: &ba},
 			}),
-			errMsg: "VARIANT write requires exactly two REQUIRED BYTE_ARRAY children named metadata and value",
+			errMsg: "VARIANT write requires REQUIRED BYTE_ARRAY metadata and value children",
 		},
 	}
 

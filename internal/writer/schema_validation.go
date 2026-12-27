@@ -38,7 +38,6 @@ func (pw *ParquetWriter) validateSchemaForWrite() error {
 
 // validateVariantsForWrite rejects shredded or incomplete VARIANT groups that writers cannot emit.
 func (pw *ParquetWriter) validateVariantsForWrite() error {
-	infos := schema.Infos(pw.SchemaHandler)
 	for idx, se := range pw.SchemaHandler.SchemaElements {
 		if se == nil || se.LogicalType == nil || se.LogicalType.VARIANT == nil {
 			continue
@@ -49,10 +48,6 @@ func (pw *ParquetWriter) validateVariantsForWrite() error {
 		}
 		if info.IsShredded || info.ValueIdx < 0 {
 			return fmt.Errorf("column [%s]: writing shredded VARIANT or OPTIONAL value is not supported; use REQUIRED metadata and value", pw.columnPath(idx))
-		}
-		if len(schema.Children(pw.SchemaHandler, int32(idx))) != 2 ||
-			infos[info.MetadataIdx].ExName != "metadata" || infos[info.ValueIdx].ExName != "value" {
-			return fmt.Errorf("column [%s]: VARIANT write requires exactly two REQUIRED BYTE_ARRAY children named metadata and value", pw.columnPath(idx))
 		}
 	}
 	return nil
