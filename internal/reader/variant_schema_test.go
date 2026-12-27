@@ -115,14 +115,16 @@ func TestWithFileVariants(t *testing.T) {
 			leaf("value", format.Type_BYTE_ARRAY, required),
 		}
 		plain := append([]*format.SchemaElement{group("var", optional, 3, nil)}, shredded("var")[1:]...)
-		type typedOnly struct {
-			Metadata    []byte `parquet:"name=metadata, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-			Typed_value *int32 `parquet:"name=typed_value, type=INT32, repetitiontype=OPTIONAL"`
-		}
-		type valueOnly struct {
-			Metadata []byte  `parquet:"name=metadata, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-			Value    *[]byte `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`
-		}
+		typedOnlyReq := footer([]*format.SchemaElement{
+			group("var", optional, 2, variant),
+			leaf("metadata", format.Type_BYTE_ARRAY, required),
+			leaf("typed_value", format.Type_INT32, optional),
+		})
+		valueOnlyReq := footer([]*format.SchemaElement{
+			group("var", optional, 2, variant),
+			leaf("metadata", format.Type_BYTE_ARRAY, required),
+			leaf("value", format.Type_BYTE_ARRAY, optional),
+		})
 		tests := map[string]struct {
 			obj    any
 			footer []*format.SchemaElement
@@ -135,12 +137,8 @@ func TestWithFileVariants(t *testing.T) {
 				ID int32 `parquet:"name=id, type=INT32"`
 			}), footer: footer(id, shredded("var"))},
 			// A request that shreds its VARIANT, or leaves out its value, is matched as written.
-			"shredded_request": {obj: new(struct {
-				Payload *typedOnly `parquet:"name=var, type=VARIANT"`
-			}), footer: footer(shredded("var"))},
-			"request_without_value": {obj: new(struct {
-				Payload *valueOnly `parquet:"name=var, type=VARIANT"`
-			}), footer: footer(shredded("var"))},
+			"shredded_request":      {obj: typedOnlyReq, footer: footer(shredded("var"))},
+			"request_without_value": {obj: valueOnlyReq, footer: footer(shredded("var"))},
 		}
 		for name, tc := range tests {
 			t.Run(name, func(t *testing.T) {
@@ -293,11 +291,6 @@ func TestReadFileVariants(t *testing.T) {
 			Var types.Variant `parquet:"name=var, type=VARIANT"`
 		}
 		// The request shreds the VARIANT itself, so its typed_value is matched as written.
-		type int32Variant struct {
-			Metadata    []byte  `parquet:"name=metadata, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
-			Value       *[]byte `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`
-			Typed_value *int32  `parquet:"name=typed_value, type=INT32, repetitiontype=OPTIONAL"`
-		}
 		type typedOnly struct {
 			Typed_value *int64 `parquet:"name=typed_value, type=INT64, repetitiontype=OPTIONAL"`
 		}
@@ -316,15 +309,22 @@ func TestReadFileVariants(t *testing.T) {
 		mixedCase := rewriteFooter(t, writeFooterTestParquet(t, new(caseFileRow),
 			caseFileRow{Upper: metadataTyped{Metadata: metadata, Typed_value: common.ToPtr(int64(1))}, Lower: typedOnly{Typed_value: common.ToPtr(int64(2))}},
 		), markVariants("VAR"))
+		req, opt := format.FieldRepetitionType_REQUIRED, format.FieldRepetitionType_OPTIONAL
+		ba, i32 := format.Type_BYTE_ARRAY, format.Type_INT32
+		shreddedInt32Req := []*format.SchemaElement{
+			{Name: "root", NumChildren: common.ToPtr(int32(1))},
+			{Name: "var", RepetitionType: &req, NumChildren: common.ToPtr(int32(3)), LogicalType: &format.LogicalType{VARIANT: format.NewVariantType()}},
+			{Name: "metadata", RepetitionType: &req, Type: &ba},
+			{Name: "value", RepetitionType: &opt, Type: &ba},
+			{Name: "typed_value", RepetitionType: &opt, Type: &i32},
+		}
 		tests := map[string]struct {
 			data   []byte
 			obj    any
 			opts   []ReaderOption
 			errMsg string
 		}{
-			"shredded_request": {data: shredded, obj: new(struct {
-				Var int32Variant `parquet:"name=var, type=VARIANT"`
-			}), errMsg: "column var.typed_value: physical type INT32 in reader schema, INT64 in file"},
+			"shredded_request": {data: shredded, obj: shreddedInt32Req, errMsg: "column var.typed_value: physical type INT32 in reader schema, INT64 in file"},
 			// Folded, var.typed_value would read the plain group var beside the VARIANT VAR.
 			"case_conflict": {data: mixedCase, obj: new(variantRow), opts: []ReaderOption{WithCaseInsensitive(true)}, errMsg: "outside the file's VARIANT VAR"},
 		}

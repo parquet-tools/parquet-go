@@ -10,52 +10,44 @@ import (
 	"github.com/parquet-tools/parquet/internal/common"
 )
 
-func TestCreateVariantSchema_StructBacked(t *testing.T) {
-	t.Run("field_without_parquet_tag_is_skipped", func(t *testing.T) {
-		// covers schemabuild.go line 75: skip fields with no parquet tag inside VARIANT struct
-		type VariantWithExtra struct {
+func TestCreateVariantSchema_StructBackedRefused(t *testing.T) {
+	t.Run("tagged_struct_fields_refused", func(t *testing.T) {
+		type VariantRaw struct {
 			Metadata []byte `parquet:"name=metadata, type=BYTE_ARRAY"`
 			Value    []byte `parquet:"name=value, type=BYTE_ARRAY"`
-			NoTag    string // no parquet tag — must be skipped
 		}
 		type Outer struct {
-			V VariantWithExtra `parquet:"name=v, type=VARIANT"`
+			V VariantRaw `parquet:"name=v, type=VARIANT"`
 		}
-		sh, err := NewSchemaHandlerFromStruct(new(Outer))
-		require.NoError(t, err)
-		// root (0), V group (1), Metadata (2), Value (3) — NoTag must not appear
-		require.Equal(t, 4, len(sh.SchemaElements))
+		_, err := NewSchemaHandlerFromStruct(new(Outer))
+		require.ErrorContains(t, err, "cannot use struct")
+		require.ErrorContains(t, err, "parquet-tagged fields")
 	})
 
-	t.Run("pointer_field_becomes_optional", func(t *testing.T) {
-		// covers schemabuild.go line 88: pointer field in VARIANT struct → OPTIONAL repetition
+	t.Run("pointer_to_tagged_struct_refused", func(t *testing.T) {
 		type VariantWithPtr struct {
 			Metadata []byte  `parquet:"name=metadata, type=BYTE_ARRAY"`
 			Value    *[]byte `parquet:"name=value, type=BYTE_ARRAY"`
 		}
 		type Outer struct {
-			V VariantWithPtr `parquet:"name=v, type=VARIANT"`
+			V *VariantWithPtr `parquet:"name=v, type=VARIANT"`
+		}
+		_, err := NewSchemaHandlerFromStruct(new(Outer))
+		require.ErrorContains(t, err, "parquet-tagged fields")
+	})
+
+	t.Run("untagged_struct_allowed", func(t *testing.T) {
+		type Payload struct {
+			Name  string
+			Count int32
+		}
+		type Outer struct {
+			V Payload `parquet:"name=v, type=VARIANT"`
 		}
 		sh, err := NewSchemaHandlerFromStruct(new(Outer))
 		require.NoError(t, err)
-		require.Equal(t, 4, len(sh.SchemaElements))
-		// Value field (index 3) must be OPTIONAL because it's a pointer
-		require.Equal(t, format.FieldRepetitionType_OPTIONAL, sh.infos[3].RepetitionType)
-	})
-
-	t.Run("invalid_tag_in_variant_struct_returns_error", func(t *testing.T) {
-		// covers schemabuild.go lines 83–85 and 264–266: parse error for a field
-		// inside a struct-backed VARIANT propagates out of NewSchemaHandlerFromStruct.
-		type VariantWithBadTag struct {
-			Metadata []byte `parquet:"name=metadata, type=BYTE_ARRAY"`
-			Bad      int32  `parquet:"name=bad, type=INT32, encoding=INVALID_ENCODING"`
-		}
-		type Outer struct {
-			V VariantWithBadTag `parquet:"name=v, type=VARIANT"`
-		}
-		_, err := NewSchemaHandlerFromStruct(new(Outer))
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "parse tag")
+		require.Len(t, sh.SchemaElements, 4)
+		require.Equal(t, []string{"metadata", "value"}, []string{sh.infos[2].ExName, sh.infos[3].ExName})
 	})
 }
 

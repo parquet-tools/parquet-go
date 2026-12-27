@@ -93,14 +93,14 @@ func (pw *ParquetWriter) validateValueEncodings() error {
 // validateOptionalFields rejects OPTIONAL struct fields that cannot hold a null.
 func validateOptionalFields(t reflect.Type, path []string) error {
 	// Room for typical nesting, so sibling fields reuse one array instead of each growing a copy.
-	return validateOptionalFieldsWithin(t, path, make([]reflect.Type, 0, 16), false)
+	return validateOptionalFieldsWithin(t, path, make([]reflect.Type, 0, 16))
 }
 
-func validateOptionalFieldsWithin(t reflect.Type, path []string, enclosing []reflect.Type, isVariant bool) error {
+func validateOptionalFieldsWithin(t reflect.Type, path []string, enclosing []reflect.Type) error {
 	// Marshal writes an OPTIONAL field as null only for a nil pointer, or a nil VARIANT interface,
 	// so any other field could never hold a null; readers need no check.
 	for {
-		// The schema rejects any other recursion, so a type met again is written whole, as a VARIANT.
+		// Unwrapping multiple pointers can revisit a type that schema building treated as a leaf.
 		if slices.Contains(enclosing, t) {
 			return nil
 		}
@@ -113,23 +113,12 @@ func validateOptionalFieldsWithin(t reflect.Type, path []string, enclosing []ref
 	}
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array, reflect.Map:
-		return validateOptionalFieldsWithin(t.Elem(), path, enclosing, isVariant)
+		return validateOptionalFieldsWithin(t.Elem(), path, enclosing)
 	case reflect.Struct:
 	default:
 		return nil
 	}
-	// A VARIANT struct only expands its direct tagged fields; embedded structs stay part of the encoded value.
-	var fields []reflect.StructField
-	if isVariant {
-		for i := range t.NumField() {
-			if f := t.Field(i); f.Tag.Get("parquet") != "" {
-				fields = append(fields, f)
-			}
-		}
-	} else {
-		fields = schema.TaggedStructFields(t)
-	}
-	for _, f := range fields {
+	for _, f := range schema.TaggedStructFields(t) {
 		tagStr := f.Tag.Get("parquet")
 		tag, err := schema.StringToTag(tagStr)
 		if err != nil {
@@ -142,8 +131,11 @@ func validateOptionalFieldsWithin(t reflect.Type, path []string, enclosing []ref
 			return fmt.Errorf("field [%s]: OPTIONAL requires a pointer, got %s",
 				columnpath.Format(fieldPath), f.Type)
 		}
-		childIsVariant := tag.Type == "VARIANT" || tag.Value.Type == "VARIANT"
-		if err := validateOptionalFieldsWithin(f.Type, fieldPath, enclosing, childIsVariant); err != nil {
+		// VARIANT fields are encoded whole, never expanded from their Go type.
+		if tag.Type == "VARIANT" || tag.Value.Type == "VARIANT" {
+			continue
+		}
+		if err := validateOptionalFieldsWithin(f.Type, fieldPath, enclosing); err != nil {
 			return err
 		}
 	}

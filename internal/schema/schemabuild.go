@@ -19,7 +19,7 @@ type Item struct {
 // expandsGoType reports an item whose Go fields or elements become further schema items, rather than one column or a whole VARIANT.
 func expandsGoType(item *Item) bool {
 	if item.Info.Type == "VARIANT" {
-		return variantUsesStruct(item.GoType)
+		return false
 	}
 	switch item.GoType.Kind() {
 	case reflect.Struct, reflect.Map:

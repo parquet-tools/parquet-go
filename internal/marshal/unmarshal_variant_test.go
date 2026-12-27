@@ -748,13 +748,16 @@ func TestUnmarshalVariantIntoInterfaceWithMethods(t *testing.T) {
 
 // A typed_value type the spec does not list fails even when no row reaches the column.
 func TestUnmarshalRefusedShreddedType(t *testing.T) {
-	type shredded struct {
-		Metadata    []byte  `parquet:"name=metadata, type=BYTE_ARRAY"`
-		Typed_value *uint32 `parquet:"name=typed_value, type=INT32, convertedtype=UINT_32, repetitiontype=OPTIONAL"`
-	}
-	sh, err := schema.NewSchemaHandlerFromStruct(new(struct {
-		V *shredded `parquet:"name=v, type=VARIANT, repetitiontype=OPTIONAL"`
-	}))
+	req := format.FieldRepetitionType_REQUIRED
+	opt := format.FieldRepetitionType_OPTIONAL
+	ba := format.Type_BYTE_ARRAY
+	i32 := format.Type_INT32
+	sh, err := schema.NewSchemaHandlerFromSchemaList([]*format.SchemaElement{
+		{Name: common.ParGoRootInName, NumChildren: common.ToPtr(int32(1))},
+		{Name: "v", RepetitionType: &opt, NumChildren: common.ToPtr(int32(2)), LogicalType: &format.LogicalType{VARIANT: format.NewVariantType()}},
+		{Name: "metadata", RepetitionType: &req, Type: &ba},
+		{Name: "typed_value", RepetitionType: &opt, Type: &i32, LogicalType: &format.LogicalType{INTEGER: &format.IntType{BitWidth: 32, IsSigned: false}}},
+	})
 	require.NoError(t, err)
 	require.Equal(t, []int32{elementAt(t, sh, "v")}, schema.Variants(sh))
 
