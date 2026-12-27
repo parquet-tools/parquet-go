@@ -113,7 +113,7 @@ tools:  ## Install build tools
 clean:  ## Clean up the build dirs
 	@echo "==> Cleaning up build dirs"
 	@rm -rf $(BUILD_DIR) vendor .venv go.work go.work.sum
-	@find . -name *.parquet | xargs -r rm
+	@find . -type f -name '*.parquet' -delete
 
 .PHONY: testdata
 testdata:  ## Download test data from pinned commits of apache/parquet-testing and the parquet-tools CLI

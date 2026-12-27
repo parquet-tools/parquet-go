@@ -134,7 +134,7 @@ func (b *baseReader) GetFirstDataPageHeader(ctx context.Context, rowGroupIndex, 
 	return &out, nil
 }
 
-// ReadDictionaryPageValues reads and decodes dictionary values for the specified column chunk, or (nil, nil) if none exist.
+// ReadDictionaryPageValues reads and decodes dictionary values for the specified column chunk, returning an error if the chunk has no dictionary page.
 func (b *baseReader) ReadDictionaryPageValues(ctx context.Context, rowGroupIndex, columnChunkIndex int32) ([]any, error) {
 	return b.pr.ReadDictionaryPageValues(ctx, int(rowGroupIndex), int(columnChunkIndex))
 }
