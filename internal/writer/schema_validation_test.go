@@ -549,10 +549,6 @@ type (
 	// variantSliceOfMaps reaches itself only through variantMapOfSlices.
 	variantSliceOfMaps []variantMapOfSlices
 	variantMapOfSlices map[string]variantSliceOfMaps
-	// doublePtrCycle passes schema build because fieldItem unwraps only one pointer.
-	doublePtrCycle struct {
-		Next **doublePtrCycle `parquet:"name=next, type=INT32"`
-	}
 )
 
 // TestValidateOptionalFieldsRecursiveVariant pins that a recursive type the schema writes whole, as a VARIANT, does not loop the check.
@@ -576,7 +572,6 @@ func TestValidateOptionalFieldsRecursiveVariant(t *testing.T) {
 		"map of variants": new(struct {
 			V variantMap `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, keyconvertedtype=UTF8, valuetype=VARIANT"`
 		}),
-		"double pointer leaf cycle": new(doublePtrCycle),
 	} {
 		t.Run(name, func(t *testing.T) {
 			done := make(chan error, 1)
@@ -592,6 +587,14 @@ func TestValidateOptionalFieldsRecursiveVariant(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("double pointer leaf cycle rejected at schema build", func(t *testing.T) {
+		type doublePtrCycle struct {
+			Next **doublePtrCycle `parquet:"name=next, type=INT32"`
+		}
+		_, _, err := createTestParquetWriter(new(doublePtrCycle), WithNP(1))
+		require.ErrorContains(t, err, "INT32 does not accept")
+	})
 }
 
 func TestWriterAnnotationCompatibility(t *testing.T) {

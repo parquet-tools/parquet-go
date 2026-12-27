@@ -178,6 +178,32 @@ func pointee(name string, t reflect.Type) (reflect.Type, error) {
 	return t, nil
 }
 
+// validateLeafGoType rejects Go types that cannot hold values of the column's Parquet physical type.
+func validateLeafGoType(name string, leaf reflect.Type, elem *format.SchemaElement) error {
+	if leaf.Kind() == reflect.Interface {
+		return nil
+	}
+	pt := elem.GetType()
+	ok := false
+	switch pt {
+	case format.Type_BOOLEAN:
+		ok = leaf.Kind() == reflect.Bool
+	case format.Type_INT32, format.Type_INT64, format.Type_FLOAT, format.Type_DOUBLE:
+		switch leaf.Kind() {
+		case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+			reflect.Float32, reflect.Float64:
+			ok = true
+		}
+	case format.Type_BYTE_ARRAY, format.Type_FIXED_LEN_BYTE_ARRAY, format.Type_INT96:
+		ok = leaf.Kind() == reflect.String || (leaf.Kind() == reflect.Slice && leaf.Elem().Kind() == reflect.Uint8)
+	}
+	if !ok {
+		return fmt.Errorf("field [%s]: %s does not accept %v", name, pt, leaf)
+	}
+	return nil
+}
+
 // createLeafSchema adds a primitive column.
 func (b builder) createLeafSchema(item *Item, schemaElements *[]*format.SchemaElement, infos *[]*Tag, binaryStrings *[]int32) error {
 	// A pointer chain such as **int32 reaches here still behind a pointer.
@@ -192,8 +218,8 @@ func (b builder) createLeafSchema(item *Item, schemaElements *[]*format.SchemaEl
 	if err != nil {
 		return fmt.Errorf("create schema from tag map: %w", err)
 	}
-	if leaf.Kind() == reflect.Slice && leaf.Elem().Kind() != reflect.Uint8 {
-		return fmt.Errorf("field [%s]: %s does not accept %v", item.Info.InName, schema.GetType(), leaf)
+	if err := validateLeafGoType(item.Info.InName, leaf, schema); err != nil {
+		return err
 	}
 	if leaf.Kind() == reflect.String && IsBinary(schema) {
 		*binaryStrings = append(*binaryStrings, int32(len(*schemaElements)))

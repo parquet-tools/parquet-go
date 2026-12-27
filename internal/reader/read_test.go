@@ -2295,8 +2295,6 @@ func TestReadNumericConversions(t *testing.T) {
 		{"double above float32", "DOUBLE", 1e300, float32(0), invalidFloat},
 		{"double below float32", "DOUBLE", -1e300, smallFloat(0), invalidFloat},
 		{"infinity into float32", "DOUBLE", math.Inf(-1), float32(math.Inf(-1)), ""},
-		{"integer to string", "INT32", int32(65), "", "cannot convert value of type int32 to type string"},
-		{"integer to named string", "INT64", int64(65), textField(""), "cannot convert value of type int64 to type reader.textField"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			field := reflect.StructField{Name: "Value", Type: reflect.TypeOf(tc.value), Tag: reflect.StructTag(fmt.Sprintf(`parquet:"name=value, type=%s"`, tc.physical))}
@@ -2322,6 +2320,39 @@ func TestReadNumericConversions(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.destination, rows.Elem().Index(0).Field(0).Interface())
+		})
+	}
+
+	// Reading an integer column into a string field fails at schema build when tagged, and on Read under the file schema.
+	for _, tc := range []struct {
+		name, physical     string
+		value, destination any
+		schemaErr, readErr string
+	}{
+		{"integer to string", "INT32", int32(65), "", "INT32 does not accept string", "cannot convert value of type int32 to type string"},
+		{"integer to named string", "INT64", int64(65), textField(""), "INT64 does not accept reader.textField", "cannot convert value of type int64 to type reader.textField"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			field := reflect.StructField{Name: "Value", Type: reflect.TypeOf(tc.value), Tag: reflect.StructTag(fmt.Sprintf(`parquet:"name=value, type=%s"`, tc.physical))}
+			src := reflect.New(reflect.StructOf([]reflect.StructField{field}))
+			src.Elem().Field(0).Set(reflect.ValueOf(tc.value))
+			var buf bytes.Buffer
+			pw, err := writer.NewParquetWriter(t.Context(), &buf, src.Interface())
+			require.NoError(t, err)
+			require.NoError(t, pw.Write(t.Context(), src.Interface()))
+			require.NoError(t, pw.WriteStop(t.Context()))
+
+			field.Type = reflect.TypeOf(tc.destination)
+			dst := reflect.StructOf([]reflect.StructField{field})
+			_, err = NewParquetReader(t.Context(), bytes.NewReader(buf.Bytes()), int64(len(buf.Bytes())), reflect.New(dst).Interface())
+			require.ErrorContains(t, err, tc.schemaErr)
+
+			pr, err := NewParquetReader(t.Context(), bytes.NewReader(buf.Bytes()), int64(len(buf.Bytes())), nil)
+			require.NoError(t, err)
+			defer func() { _ = pr.ReadStop(context.Background()) }()
+			rows := reflect.New(reflect.SliceOf(dst))
+			rows.Elem().Set(reflect.MakeSlice(rows.Elem().Type(), 1, 1))
+			require.ErrorContains(t, pr.Read(t.Context(), rows.Interface()), tc.readErr)
 		})
 	}
 }
