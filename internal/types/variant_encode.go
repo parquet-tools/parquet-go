@@ -198,18 +198,19 @@ func EncodeVariantObject(fieldIDs []uint32, values [][]byte) []byte {
 
 	// object_header = is_large << 4 | field_id_size_minus_one << 2 | field_offset_size_minus_one
 	valueHeader := byte((offsetSize - 1) | ((fieldIDSize - 1) << 2))
+	countSize := 1
 	if isLarge {
 		valueHeader |= 0x10
+		countSize = 4
 	}
 
 	// value_metadata: basic_type=2 (object) | value_header
-	buf := []byte{byte(0x02 | (valueHeader << 2))}
+	buf := make([]byte, 0, 1+countSize+numElements*fieldIDSize+(numElements+1)*offsetSize+totalValueSize)
+	buf = append(buf, byte(0x02|(valueHeader<<2)))
 
 	// num_elements
 	if isLarge {
-		tmp := make([]byte, 4)
-		binary.LittleEndian.PutUint32(tmp, uint32(numElements))
-		buf = append(buf, tmp...)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(numElements))
 	} else {
 		buf = append(buf, byte(numElements))
 	}
@@ -261,18 +262,19 @@ func EncodeVariantArray(elements [][]byte) []byte {
 
 	// array_header = is_large << 2 | element_offset_size_minus_one
 	valueHeader := byte(offsetSize - 1)
+	countSize := 1
 	if isLarge {
 		valueHeader |= 0x04
+		countSize = 4
 	}
 
 	// value_metadata: basic_type=3 (array) | value_header
-	buf := []byte{byte(0x03 | (valueHeader << 2))}
+	buf := make([]byte, 0, 1+countSize+(numElements+1)*offsetSize+totalSize)
+	buf = append(buf, byte(0x03|(valueHeader<<2)))
 
 	// num_elements
 	if isLarge {
-		tmp := make([]byte, 4)
-		binary.LittleEndian.PutUint32(tmp, uint32(numElements))
-		buf = append(buf, tmp...)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(numElements))
 	} else {
 		buf = append(buf, byte(numElements))
 	}
