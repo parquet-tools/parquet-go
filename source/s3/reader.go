@@ -12,13 +12,14 @@ import (
 	"github.com/parquet-tools/parquet"
 )
 
-// readClient is the subset of *s3.Client required by Reader.
-type readClient interface {
+// ReadClient is the subset of *s3.Client required by Reader.
+type ReadClient interface {
 	GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 	HeadObject(context.Context, *s3.HeadObjectInput, ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
 }
 
 var (
+	_ ReadClient              = (*s3.Client)(nil)
 	_ io.ReaderAt             = (*Reader)(nil)
 	_ parquet.ReaderAtContext = (*Reader)(nil)
 	_ io.Closer               = (*Reader)(nil)
@@ -28,14 +29,14 @@ var (
 type ReaderOption func(*readerOptions)
 
 type readerOptions struct {
-	client    readClient
+	client    ReadClient
 	clientSet bool
 	awsCfg    *aws.Config
 	version   *string
 }
 
-// WithReadClient uses a non-nil caller-owned client implementing the AWS SDK v2 HeadObject and GetObject methods.
-func WithReadClient(client readClient) ReaderOption {
+// WithReadClient uses a non-nil caller-owned ReadClient.
+func WithReadClient(client ReadClient) ReaderOption {
 	return func(o *readerOptions) {
 		o.client = client
 		o.clientSet = true
@@ -63,7 +64,7 @@ func WithVersion(version string) ReaderOption {
 // Reader performs stateless range reads against an S3 object.
 // It is safe for concurrent calls from multiple goroutines.
 type Reader struct {
-	client  readClient
+	client  ReadClient
 	bucket  string
 	key     string
 	version *string
@@ -94,7 +95,7 @@ func NewReader(ctx context.Context, bucket, key string, opts ...ReaderOption) (*
 		}
 	}
 
-	var client readClient
+	var client ReadClient
 	switch {
 	case cfg.clientSet:
 		if isNil(cfg.client) {
