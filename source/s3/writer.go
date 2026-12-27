@@ -101,7 +101,7 @@ func NewWriter(ctx context.Context, bucket, key string, opts ...WriterOption) (*
 	var client transfermanager.S3APIClient
 	switch {
 	case cfg.clientSet:
-		if cfg.client == nil {
+		if isNil(cfg.client) {
 			return nil, fmt.Errorf("client is nil")
 		}
 		client = cfg.client
@@ -115,8 +115,22 @@ func NewWriter(ctx context.Context, bucket, key string, opts ...WriterOption) (*
 		client = s3.NewFromConfig(awsCfg)
 	}
 
+	var effectiveClient transfermanager.S3APIClient
+	tmOpts := make([]func(*transfermanager.Options), 0, len(cfg.tmOptions)+1)
+	for _, fn := range cfg.tmOptions {
+		if fn != nil {
+			tmOpts = append(tmOpts, fn)
+		}
+	}
+	tmOpts = append(tmOpts, func(o *transfermanager.Options) {
+		effectiveClient = o.S3
+	})
+	tm := transfermanager.New(client, tmOpts...)
+	if isNil(effectiveClient) {
+		return nil, fmt.Errorf("client is nil")
+	}
+
 	pr, pw := io.Pipe()
-	tm := transfermanager.New(client, cfg.tmOptions...)
 	params := &transfermanager.UploadObjectInput{
 		Bucket: aws.String(bucket),
 		Key:    aws.String(key),

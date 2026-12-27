@@ -89,14 +89,27 @@ func TestWriter(t *testing.T) {
 	require.ErrorContains(t, err, "bucket is empty")
 	_, err = NewWriter(ctx, "b", "", WithWriteClient(client))
 	require.ErrorContains(t, err, "key is empty")
-	_, err = NewWriter(ctx, "b", "k", WithWriteClient(nil))
-	require.ErrorContains(t, err, "client is nil")
+	for _, opt := range []WriterOption{
+		WithWriteClient(nil),
+		WithWriteClient((*s3.Client)(nil)),
+		WithWriteClient((*mockS3WriteClient)(nil)),
+	} {
+		_, err = NewWriter(ctx, "b", "k", opt)
+		require.ErrorContains(t, err, "client is nil")
+	}
+	for _, clearClient := range []func(*transfermanager.Options){
+		func(o *transfermanager.Options) { o.S3 = nil },
+		func(o *transfermanager.Options) { o.S3 = (*s3.Client)(nil) },
+	} {
+		_, err = NewWriter(ctx, "b", "k", WithWriteClient(client), WithTransferManagerOptions(clearClient))
+		require.ErrorContains(t, err, "client is nil")
+	}
 
 	var customContentType string
 	w, err := NewWriter(
 		ctx, "b", "k.parquet",
 		WithWriteClient(client),
-		WithTransferManagerOptions(func(o *transfermanager.Options) { o.Concurrency = 1 }),
+		WithTransferManagerOptions(nil, func(o *transfermanager.Options) { o.Concurrency = 1 }),
 		WithUploadInputOptions(func(in *transfermanager.UploadObjectInput) {
 			in.ContentType = aws.String("application/octet-stream")
 			customContentType = aws.ToString(in.ContentType)
