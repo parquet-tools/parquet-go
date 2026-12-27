@@ -528,6 +528,8 @@ An optional `*any` field uses the same mapping on write. A nil pointer omits the
 
 Readers and writers support directly REPEATED VARIANT fields, VARIANT fields inside repeated groups and LIST elements, LISTs of VARIANTs, and MAPs with VARIANT values. Each element or map entry holds its own VARIANT, which can itself contain an array or object. When a VARIANT element or map value stores its array in a shredded `typed_value` LIST, the reader preserves empty arrays, null elements, and nested array boundaries.
 
+Writers emit only unshredded VARIANTs: a VARIANT group in a write schema must have exactly two REQUIRED `BYTE_ARRAY` children named `metadata` and `value`. Writer constructors and `SetSchemaFromJSON` reject shredded schemas (`typed_value`), OPTIONAL `value` children, and incomplete VARIANT groups.
+
 A shredded `typed_value` column reads as the VARIANT type the [shredding spec](https://github.com/apache/parquet-format/blob/master/VariantShredding.md#shredded-value-types) gives its Parquet type:
 
 - A `DATE`, `TIME`, `TIMESTAMP`, `DECIMAL` or `UUID` column, an `INT(8)` or `INT(16)` column and an unannotated `BYTE_ARRAY` read as that VARIANT type, not as the physical value.

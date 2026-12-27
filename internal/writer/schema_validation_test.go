@@ -647,3 +647,156 @@ func TestWriterRejectsInvalidLeafTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestWriterRejectsShreddedOrIncompleteVariants(t *testing.T) {
+	ctx := t.Context()
+	req := format.FieldRepetitionType_REQUIRED
+	opt := format.FieldRepetitionType_OPTIONAL
+	ba := format.Type_BYTE_ARRAY
+	i64 := format.Type_INT64
+	variantLT := &format.LogicalType{VARIANT: format.NewVariantType()}
+
+	variantElements := func(children []*format.SchemaElement) []*format.SchemaElement {
+		out := []*format.SchemaElement{
+			{Name: "root", NumChildren: common.ToPtr(int32(1))},
+			{Name: "v", RepetitionType: &opt, NumChildren: common.ToPtr(int32(len(children))), LogicalType: variantLT},
+		}
+		return append(out, children...)
+	}
+
+	testCases := map[string]struct {
+		elements []*format.SchemaElement
+		errMsg   string
+	}{
+		"valid-unshredded": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "metadata", RepetitionType: &req, Type: &ba},
+				{Name: "value", RepetitionType: &req, Type: &ba},
+			}),
+		},
+		"optional-value": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "metadata", RepetitionType: &req, Type: &ba},
+				{Name: "value", RepetitionType: &opt, Type: &ba},
+			}),
+			errMsg: "writing shredded VARIANT or OPTIONAL value is not supported",
+		},
+		"shredded-with-value": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "metadata", RepetitionType: &req, Type: &ba},
+				{Name: "value", RepetitionType: &opt, Type: &ba},
+				{Name: "typed_value", RepetitionType: &opt, Type: &i64},
+			}),
+			errMsg: "writing shredded VARIANT or OPTIONAL value is not supported",
+		},
+		"shredded-with-required-value": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "metadata", RepetitionType: &req, Type: &ba},
+				{Name: "value", RepetitionType: &req, Type: &ba},
+				{Name: "typed_value", RepetitionType: &opt, Type: &i64},
+			}),
+			errMsg: "writing shredded VARIANT or OPTIONAL value is not supported",
+		},
+		"shredded-without-value": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "metadata", RepetitionType: &req, Type: &ba},
+				{Name: "typed_value", RepetitionType: &opt, Type: &i64},
+			}),
+			errMsg: "writing shredded VARIANT or OPTIONAL value is not supported",
+		},
+		"missing-value": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "metadata", RepetitionType: &req, Type: &ba},
+			}),
+			errMsg: "VARIANT write requires REQUIRED BYTE_ARRAY metadata and value children",
+		},
+		"optional-metadata": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "metadata", RepetitionType: &opt, Type: &ba},
+				{Name: "value", RepetitionType: &req, Type: &ba},
+			}),
+			errMsg: "VARIANT write requires REQUIRED BYTE_ARRAY metadata and value children",
+		},
+		"non-byte-array-children": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "metadata", RepetitionType: &req, Type: &i64},
+				{Name: "value", RepetitionType: &req, Type: &i64},
+			}),
+			errMsg: "VARIANT write requires REQUIRED BYTE_ARRAY metadata and value children",
+		},
+		"extra-required-child": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "metadata", RepetitionType: &req, Type: &ba},
+				{Name: "value", RepetitionType: &req, Type: &ba},
+				{Name: "extra", RepetitionType: &req, Type: &i64},
+			}),
+			errMsg: "VARIANT write requires exactly two REQUIRED BYTE_ARRAY children named metadata and value",
+		},
+		"wrong-child-name-case": {
+			elements: variantElements([]*format.SchemaElement{
+				{Name: "Metadata", RepetitionType: &req, Type: &ba},
+				{Name: "Value", RepetitionType: &req, Type: &ba},
+			}),
+			errMsg: "VARIANT write requires exactly two REQUIRED BYTE_ARRAY children named metadata and value",
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			sh, err := schema.NewSchemaHandlerFromSchemaList(tc.elements)
+			require.NoError(t, err)
+			for _, input := range []any{tc.elements, sh} {
+				var buf bytes.Buffer
+				pw, err := NewParquetWriter(ctx, &buf, input, WithNP(1))
+				if tc.errMsg == "" {
+					require.NoError(t, err)
+					require.NoError(t, pw.WriteStop(ctx))
+					continue
+				}
+				require.ErrorContains(t, err, tc.errMsg)
+				require.Zero(t, buf.Len())
+			}
+		})
+	}
+
+	t.Run("struct-with-optional-value", func(t *testing.T) {
+		type optValueVariant struct {
+			Metadata []byte  `parquet:"name=metadata, type=BYTE_ARRAY"`
+			Value    *[]byte `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"`
+		}
+		type row struct {
+			V optValueVariant `parquet:"name=v, type=VARIANT"`
+		}
+		var buf bytes.Buffer
+		_, err := NewParquetWriter(ctx, &buf, new(row), WithNP(1))
+		require.ErrorContains(t, err, "writing shredded VARIANT or OPTIONAL value is not supported")
+		require.Zero(t, buf.Len())
+	})
+
+	t.Run("struct-with-renamed-value-child", func(t *testing.T) {
+		type renamedValueVariant struct {
+			Metadata []byte `parquet:"name=metadata, type=BYTE_ARRAY"`
+			Value    []byte `parquet:"name=typed_value, type=BYTE_ARRAY"`
+		}
+		type row struct {
+			V renamedValueVariant `parquet:"name=v, type=VARIANT"`
+		}
+		var buf bytes.Buffer
+		_, err := NewParquetWriter(ctx, &buf, new(row), WithNP(1))
+		require.ErrorContains(t, err, "VARIANT write requires exactly two REQUIRED BYTE_ARRAY children named metadata and value")
+		require.Zero(t, buf.Len())
+	})
+
+	t.Run("json-writer-and-schema-replacement", func(t *testing.T) {
+		badJSON := `{"Tag":"name=root","Fields":[{"Tag":"name=v, logicaltype=VARIANT","Fields":[{"Tag":"name=metadata, type=BYTE_ARRAY"},{"Tag":"name=value, type=BYTE_ARRAY, repetitiontype=OPTIONAL"}]}]}`
+		var buf bytes.Buffer
+		_, err := NewJSONWriter(ctx, badJSON, &buf, WithNP(1))
+		require.ErrorContains(t, err, "writing shredded VARIANT or OPTIONAL value is not supported")
+		require.Zero(t, buf.Len())
+
+		pw, _, err := createTestParquetWriter(nil, WithNP(1))
+		require.NoError(t, err)
+		err = pw.SetSchemaHandlerFromJSON(badJSON)
+		require.ErrorContains(t, err, "writing shredded VARIANT or OPTIONAL value is not supported")
+	})
+}
