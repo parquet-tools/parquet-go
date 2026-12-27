@@ -98,26 +98,28 @@ func computeTableBounds(tables []*layout.Table, bgn, end int) (leafBounds, leafB
 	return tableBgn, tableEnd, true
 }
 
-// identifyVariants builds a reconstructor for each VARIANT group and marks the leaves beneath them.
-func identifyVariants(sh *schema.SchemaHandler, tables []*layout.Table) ([]*variantReconstructor, []bool, error) {
+// identifyVariants builds an assembler for each VARIANT group and marks the leaves beneath them.
+func identifyVariants(sh *schema.SchemaHandler, tables []*layout.Table) ([]*variantAssembler, []bool, error) {
 	variants := schema.Variants(sh)
 	if len(variants) == 0 {
 		return nil, nil, nil
 	}
-	reconstructors := make([]*variantReconstructor, 0, len(variants))
+	assemblers := make([]*variantAssembler, 0, len(variants))
 	variantLeaves := make([]bool, len(tables))
 	for _, index := range variants {
-		r, err := newVariantReconstructor(index, schema.VariantInfo(sh, index), tables, sh)
+		a, err := newVariantAssembler(index, schema.VariantInfo(sh, index), tables, sh)
 		if err != nil {
 			return nil, nil, err
 		}
-		reconstructors = append(reconstructors, r)
+		if a != nil {
+			assemblers = append(assemblers, a)
+		}
 		first, end := schema.LeafRange(sh, index)
 		for leaf := first; leaf < end && leaf < len(variantLeaves); leaf++ {
 			variantLeaves[leaf] = true
 		}
 	}
-	return reconstructors, variantLeaves, nil
+	return assemblers, variantLeaves, nil
 }
 
 // goNames returns the Go names of the elements in chain, which bind them to struct fields.
@@ -208,7 +210,7 @@ func Unmarshal(tables []*layout.Table, bgn, end int, dstInterface any, schemaHan
 	}
 
 	root := rootValue.Elem()
-	variantReconstructors, variantLeaves, err := identifyVariants(schemaHandler, tables)
+	variantAssemblers, variantLeaves, err := identifyVariants(schemaHandler, tables)
 	if err != nil {
 		return err
 	}
@@ -228,26 +230,14 @@ func Unmarshal(tables []*layout.Table, bgn, end int, dstInterface any, schemaHan
 		}
 	}
 
-	// Collection columns build the same row, slice, and map records as their siblings.
-	var rowVariants []*variantReconstructor
-	for _, r := range variantReconstructors {
-		_, rl := schema.MaxLevels(schemaHandler, r.index)
-		if r.MetadataTable == nil || rl == 0 {
-			rowVariants = append(rowVariants, r)
-			continue
-		}
-		r.elementLevel = rl
-		table, err := r.collectionTable(tableBgn, tableEnd)
+	for _, a := range variantAssemblers {
+		table, err := a.assembleTable(tableBgn, tableEnd)
 		if err != nil {
-			return fmt.Errorf("reconstruct %s: %w", schema.Display(schemaHandler, r.index), err)
+			return fmt.Errorf("reconstruct %s: %w", schema.Display(schemaHandler, a.index), err)
 		}
-		if err := state.processTable(root, r.index, table, 0, len(table.Values)); err != nil {
+		if err := state.processTable(root, a.index, table, 0, len(table.Values)); err != nil {
 			return err
 		}
-	}
-
-	if err := processVariantReconstruction(rowVariants, root, tableBgn, tableEnd, state.sliceRecords); err != nil {
-		return fmt.Errorf("reconstruct variants: %w", err)
 	}
 
 	for i := len(state.sliceRecordsStack) - 1; i >= 0; i-- {
