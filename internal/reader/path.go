@@ -105,16 +105,25 @@ func newColumnResolver(sh *schema.SchemaHandler, fileSchema func() *schema.Schem
 
 // resolve maps path to the leaf of the reader schema it reads and says how it matched, or returns -1.
 func (r *columnResolver) resolve(path []string) (int32, pathMatch) {
+	return r.resolveNode(path, true)
+}
+
+// resolveGroup maps a rootless file group path to the matching group in the reader schema, or -1.
+func (r *columnResolver) resolveGroup(path []string) (int32, pathMatch) {
+	return r.resolveNode(path, false)
+}
+
+func (r *columnResolver) resolveNode(path []string, wantLeaf bool) (int32, pathMatch) {
 	sh := r.reader.sh
-	if sh == nil || len(sh.SchemaElements) == 0 {
+	if sh == nil || len(sh.SchemaElements) == 0 || len(path) == 0 {
 		return -1, matchNone
 	}
 	// A path through a file MAP skips whole-path name matches, which could pick the wrong side of a MAP
-	// whose key and value names are swapped. A footer column path names a leaf, so no step may match it to a reader group.
+	// whose key and value names are swapped.
 	if r.crossesFileMap(path) {
 		mapped, ok := r.collectionAlias(path)
 		switch {
-		case !ok || !schema.IsLeaf(sh, mapped):
+		case !ok || schema.IsLeaf(sh, mapped) != wantLeaf:
 			return -1, matchNone
 		case !slices.Equal(schema.ColumnPath(sh, mapped), path):
 			return mapped, matchLoose
@@ -122,15 +131,19 @@ func (r *columnResolver) resolve(path []string) (int32, pathMatch) {
 			return mapped, matchPrimary
 		}
 	}
-	if index, err := schema.LookupLeaf(sh, path); err == nil {
+	if wantLeaf {
+		if index, err := schema.LookupLeaf(sh, path); err == nil {
+			return index, matchPrimary
+		}
+	} else if index, err := schema.Lookup(sh, path); err == nil && !schema.IsLeaf(sh, index) {
 		return index, matchPrimary
 	}
 	if r.caseInsensitive {
-		if index, ok := r.reader.lookupFolded(path, true); ok {
+		if index, ok := r.reader.lookupFolded(path, wantLeaf); ok && schema.IsLeaf(sh, index) == wantLeaf {
 			return index, matchLoose
 		}
 	}
-	if index, ok := r.collectionAlias(path); ok && schema.IsLeaf(sh, index) {
+	if index, ok := r.collectionAlias(path); ok && schema.IsLeaf(sh, index) == wantLeaf {
 		return index, matchLoose
 	}
 	return -1, matchNone

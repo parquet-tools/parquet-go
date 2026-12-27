@@ -81,9 +81,30 @@ func TestWithFileVariants(t *testing.T) {
 				obj: new(row), footer: footer(id, shredded("VAR")), caseInsensitive: true,
 				want: []columnpath.Path{path("id"), path("var", "metadata"), path("var", "value"), path("var", "typed_value")},
 			},
+			// Exact group name wins over a case-folded shredded VARIANT in the same file.
+			"exact_beats_folded_variant": {
+				obj: new(row), footer: footer(id, shredded("VAR"), shredded("var")), caseInsensitive: true,
+				want: []columnpath.Path{path("id"), path("var", "metadata"), path("var", "value"), path("var", "typed_value")},
+			},
 			// Each splice shifts the indexes after it, so two must both land.
 			"list_element_and_field": {
 				obj: new(listRow), footer: footer(items, shredded("var")),
+				want: []columnpath.Path{
+					path("items", "list", "element", "metadata"), path("items", "list", "element", "value"), path("items", "list", "element", "typed_value"),
+					path("var", "metadata"), path("var", "value"), path("var", "typed_value"),
+				},
+			},
+			// Athena-style LIST wrapper names match the reader's LIST of VARIANT by group.
+			"athena_list_variant": {
+				obj: new(listRow),
+				footer: footer([]*format.SchemaElement{
+					group("items", required, 1, list),
+					group("bag", repeated, 1, nil),
+					group("array_element", required, 3, variant),
+					leaf("metadata", format.Type_BYTE_ARRAY, required),
+					leaf("value", format.Type_BYTE_ARRAY, optional),
+					leaf("typed_value", format.Type_INT64, optional),
+				}, shredded("var")),
 				want: []columnpath.Path{
 					path("items", "list", "element", "metadata"), path("items", "list", "element", "value"), path("items", "list", "element", "typed_value"),
 					path("var", "metadata"), path("var", "value"), path("var", "typed_value"),
@@ -95,17 +116,60 @@ func TestWithFileVariants(t *testing.T) {
 				requested, err := schema.NewReadSchema(tc.obj)
 				require.NoError(t, err)
 				pr := &ParquetReader{Footer: &format.FileMetaData{Schema: tc.footer}, caseInsensitive: tc.caseInsensitive}
-				got, err := pr.withFileVariants(requested)
+				got, bindings, err := pr.withFileVariants(requested)
 				require.NoError(t, err)
+				require.NotEmpty(t, bindings)
 				require.Equal(t, tc.want, got.Columns())
 				payload, ok := schema.GoChild(got, 0, "Payload")
 				require.True(t, ok)
 				require.Equal(t, "var", schema.ColumnPath(got, payload)[0])
 				for _, index := range schema.Variants(got) {
 					require.True(t, schema.VariantInfo(got, index).IsShredded)
+					_, bound := bindings[index]
+					require.True(t, bound)
 				}
 			})
 		}
+	})
+
+	t.Run("map_variant_alias", func(t *testing.T) {
+		mapLT := &format.LogicalType{MAP: format.NewMapType()}
+		type mapRow struct {
+			M map[string]types.Variant `parquet:"name=m, type=MAP, keytype=BYTE_ARRAY, keyconvertedtype=UTF8, valuetype=VARIANT"`
+		}
+		impalaMap := []*format.SchemaElement{
+			group("m", required, 1, mapLT),
+			group("entries", repeated, 2, nil),
+			leaf("k", format.Type_BYTE_ARRAY, required),
+			group("v", required, 3, variant),
+			leaf("metadata", format.Type_BYTE_ARRAY, required),
+			leaf("value", format.Type_BYTE_ARRAY, optional),
+			leaf("typed_value", format.Type_INT64, optional),
+		}
+		requested, err := schema.NewReadSchema(new(mapRow))
+		require.NoError(t, err)
+		pr := &ParquetReader{Footer: &format.FileMetaData{Schema: footer(impalaMap)}}
+		got, bindings, err := pr.withFileVariants(requested)
+		require.NoError(t, err)
+		require.Len(t, bindings, 1)
+		require.Equal(t, []columnpath.Path{
+			path("m", "key_value", "key"),
+			path("m", "key_value", "value", "metadata"),
+			path("m", "key_value", "value", "value"),
+			path("m", "key_value", "value", "typed_value"),
+		}, got.Columns())
+	})
+
+	t.Run("ambiguous_case_folded_variants", func(t *testing.T) {
+		requested, err := schema.NewReadSchema(new(row))
+		require.NoError(t, err)
+		pr := &ParquetReader{
+			Footer:          &format.FileMetaData{Schema: footer(id, shredded("Var"), shredded("VAR"))},
+			caseInsensitive: true,
+		}
+		_, _, err = pr.withFileVariants(requested)
+		require.ErrorIs(t, err, perr.ErrSchemaMismatch)
+		require.ErrorContains(t, err, "matches several file groups")
 	})
 
 	t.Run("unchanged", func(t *testing.T) {
@@ -115,6 +179,8 @@ func TestWithFileVariants(t *testing.T) {
 			leaf("value", format.Type_BYTE_ARRAY, required),
 		}
 		plain := append([]*format.SchemaElement{group("var", optional, 3, nil)}, shredded("var")[1:]...)
+		plainMixedA := append([]*format.SchemaElement{group("Var", optional, 3, nil)}, shredded("Var")[1:]...)
+		plainMixedB := append([]*format.SchemaElement{group("VAR", optional, 3, nil)}, shredded("VAR")[1:]...)
 		typedOnlyReq := footer([]*format.SchemaElement{
 			group("var", optional, 2, variant),
 			leaf("metadata", format.Type_BYTE_ARRAY, required),
@@ -126,13 +192,17 @@ func TestWithFileVariants(t *testing.T) {
 			leaf("value", format.Type_BYTE_ARRAY, optional),
 		})
 		tests := map[string]struct {
-			obj    any
-			footer []*format.SchemaElement
+			obj             any
+			footer          []*format.SchemaElement
+			caseInsensitive bool
 		}{
-			"unshredded": {obj: new(row), footer: footer(id, unshredded)},
+			"unshredded":                 {obj: new(row), footer: footer(id, unshredded)},
+			"unshredded_beside_shredded": {obj: new(row), footer: footer(id, unshredded, shredded("other"))},
+			"no_file_variants":           {obj: new(row), footer: footer(id, plain)},
 			// Another shredded VARIANT takes these past the file check to the column match.
-			"missing_column": {obj: new(row), footer: footer(id, shredded("other"))},
-			"not_a_variant":  {obj: new(row), footer: footer(id, plain, shredded("other"))},
+			"missing_column":    {obj: new(row), footer: footer(id, shredded("other"))},
+			"not_a_variant":     {obj: new(row), footer: footer(id, plain, shredded("other"))},
+			"tied_plain_groups": {obj: new(row), footer: footer(id, plainMixedA, plainMixedB, shredded("other")), caseInsensitive: true},
 			"no_variant": {obj: new(struct {
 				ID int32 `parquet:"name=id, type=INT32"`
 			}), footer: footer(id, shredded("var"))},
@@ -144,9 +214,10 @@ func TestWithFileVariants(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				requested, err := schema.NewReadSchema(tc.obj)
 				require.NoError(t, err)
-				pr := &ParquetReader{Footer: &format.FileMetaData{Schema: tc.footer}}
-				got, err := pr.withFileVariants(requested)
+				pr := &ParquetReader{Footer: &format.FileMetaData{Schema: tc.footer}, caseInsensitive: tc.caseInsensitive}
+				got, bindings, err := pr.withFileVariants(requested)
 				require.NoError(t, err)
+				require.Nil(t, bindings)
 				require.Same(t, requested, got)
 			})
 		}
@@ -154,16 +225,18 @@ func TestWithFileVariants(t *testing.T) {
 		t.Run("no_footer", func(t *testing.T) {
 			requested, err := schema.NewReadSchema(new(row))
 			require.NoError(t, err)
-			got, err := (&ParquetReader{}).withFileVariants(requested)
+			got, bindings, err := (&ParquetReader{}).withFileVariants(requested)
 			require.NoError(t, err)
+			require.Nil(t, bindings)
 			require.Same(t, requested, got)
 		})
 
 		t.Run("file_schema", func(t *testing.T) {
 			pr := &ParquetReader{Footer: &format.FileMetaData{Schema: footer(id, shredded("var"))}}
 			file := pr.fileSchemaHandler()
-			got, err := pr.withFileVariants(file)
+			got, bindings, err := pr.withFileVariants(file)
 			require.NoError(t, err)
+			require.Nil(t, bindings)
 			require.Same(t, file, got)
 		})
 	})
@@ -286,6 +359,27 @@ func TestReadFileVariants(t *testing.T) {
 		}, got)
 	})
 
+	t.Run("exact_beats_folded_variant", func(t *testing.T) {
+		type fileRow struct {
+			Upper shreddedInt64 `parquet:"name=VAR"`
+			Lower shreddedInt64 `parquet:"name=var"`
+		}
+		type variantRow struct {
+			Var types.Variant `parquet:"name=var, type=VARIANT"`
+		}
+		data := rewriteFooter(t, writeFooterTestParquet(t, new(fileRow),
+			fileRow{Upper: typed(99), Lower: typed(42)},
+		), markVariants("VAR", "var"))
+		pr, err := open(t, data, new(variantRow), WithCaseInsensitive(true))
+		require.NoError(t, err)
+		rows := make([]variantRow, 1)
+		require.NoError(t, pr.Read(context.Background(), &rows))
+		require.NoError(t, pr.ReadStop(context.Background()))
+		decoded, err := types.ConvertVariantValue(rows[0].Var)
+		require.NoError(t, err)
+		require.Equal(t, int64(42), decoded)
+	})
+
 	t.Run("errors", func(t *testing.T) {
 		type variantRow struct {
 			Var types.Variant `parquet:"name=var, type=VARIANT"`
@@ -302,12 +396,29 @@ func TestReadFileVariants(t *testing.T) {
 			Upper metadataTyped `parquet:"name=VAR"`
 			Lower typedOnly     `parquet:"name=var"`
 		}
+		type unshreddedRaw struct {
+			Metadata []byte `parquet:"name=metadata, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
+			Value    []byte `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
+		}
+		type valueOnly struct {
+			Value []byte `parquet:"name=value, type=BYTE_ARRAY, repetitiontype=REQUIRED"`
+		}
+		type unshreddedCaseFileRow struct {
+			Upper unshreddedRaw `parquet:"name=VAR"`
+			Lower valueOnly     `parquet:"name=var"`
+		}
 		type fileRow struct {
 			Var shreddedInt64 `parquet:"name=var"`
 		}
 		shredded := rewriteFooter(t, writeFooterTestParquet(t, new(fileRow), fileRow{Var: typed(1)}), markVariants("var"))
 		mixedCase := rewriteFooter(t, writeFooterTestParquet(t, new(caseFileRow),
 			caseFileRow{Upper: metadataTyped{Metadata: metadata, Typed_value: common.ToPtr(int64(1))}, Lower: typedOnly{Typed_value: common.ToPtr(int64(2))}},
+		), markVariants("VAR"))
+		unshreddedMixedCase := rewriteFooter(t, writeFooterTestParquet(t, new(unshreddedCaseFileRow),
+			unshreddedCaseFileRow{
+				Upper: unshreddedRaw{Metadata: metadata, Value: types.EncodeVariantString("a")},
+				Lower: valueOnly{Value: types.EncodeVariantString("b")},
+			},
 		), markVariants("VAR"))
 		req, opt := format.FieldRepetitionType_REQUIRED, format.FieldRepetitionType_OPTIONAL
 		ba, i32 := format.Type_BYTE_ARRAY, format.Type_INT32
@@ -325,8 +436,9 @@ func TestReadFileVariants(t *testing.T) {
 			errMsg string
 		}{
 			"shredded_request": {data: shredded, obj: shreddedInt32Req, errMsg: "column var.typed_value: physical type INT32 in reader schema, INT64 in file"},
-			// Folded, var.typed_value would read the plain group var beside the VARIANT VAR.
-			"case_conflict": {data: mixedCase, obj: new(variantRow), opts: []ReaderOption{WithCaseInsensitive(true)}, errMsg: "outside the file's VARIANT VAR"},
+			// Folded, plain group var conflicts with VARIANT VAR whether or not the file has any shredded VARIANT.
+			"case_conflict":            {data: mixedCase, obj: new(variantRow), opts: []ReaderOption{WithCaseInsensitive(true)}, errMsg: "conflicts with file group var beside VARIANT VAR"},
+			"unshredded_case_conflict": {data: unshreddedMixedCase, obj: new(variantRow), opts: []ReaderOption{WithCaseInsensitive(true)}, errMsg: "conflicts with file group var beside VARIANT VAR"},
 		}
 		for name, tc := range tests {
 			t.Run(name, func(t *testing.T) {

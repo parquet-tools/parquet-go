@@ -232,18 +232,20 @@ func (pr *ParquetReader) setSchemaHandlerFromJSON(ctx context.Context, jsonSchem
 
 // useSchema installs sh and a buffer for each of its leaves only when every buffer opens.
 func (pr *ParquetReader) useSchema(ctx context.Context, sh *schema.SchemaHandler, objType reflect.Type) error {
-	sh, err := pr.withFileVariants(sh)
+	sh, bindings, err := pr.withFileVariants(sh)
 	if err != nil {
 		return err
 	}
 	prevSchema := pr.SchemaHandler
 	prevCtx := pr.ctx
+	prevBindingsFor, prevBindings := pr.columnSchema.swapVariantBindings(sh, bindings)
 	pr.ctx = ctx
 	pr.SchemaHandler = sh
 	buffers, err := pr.openColumnBuffers()
 	if err != nil {
 		pr.ctx = prevCtx
 		pr.SchemaHandler = prevSchema
+		pr.columnSchema.swapVariantBindings(prevBindingsFor, prevBindings)
 		return err
 	}
 	replaced := pr.ColumnBuffers

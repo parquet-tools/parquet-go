@@ -1,64 +1,128 @@
 package reader
 
 import (
-	"maps"
-	"slices"
-
 	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/columnpath"
 	"github.com/parquet-tools/parquet/internal/perr"
 	"github.com/parquet-tools/parquet/internal/schema"
 )
 
-// fileVariant is the file's VARIANT group that a requested VARIANT takes its columns from.
-type fileVariant struct {
-	index int      // in the file's SchemaElements
-	names []string // external path below the root
+// withFileVariants matches each unshredded reader VARIANT group to its file VARIANT group and splices
+// the file's subtree, returning the spliced schema and the map from spliced group index to file group index.
+func (pr *ParquetReader) withFileVariants(requested *schema.SchemaHandler) (*schema.SchemaHandler, map[int32]int32, error) {
+	file := pr.fileSchemaHandler()
+	if file == nil || file == requested || len(schema.Variants(requested)) == 0 || len(schema.Variants(file)) == 0 {
+		return requested, nil, nil
+	}
+	groups, err := matchFileVariantGroups(requested, file, pr.caseInsensitive)
+	if err != nil || len(groups) == 0 {
+		return requested, nil, err
+	}
+	spliced, bindings := spliceVariants(requested, file, groups)
+	return schema.Snapshot(spliced), bindings, nil
 }
 
-// withFileVariants gives each VARIANT that requested leaves unshredded the file's own columns where the file shreds it or omits its value.
-func (pr *ParquetReader) withFileVariants(requested *schema.SchemaHandler) (*schema.SchemaHandler, error) {
-	file := pr.fileSchemaHandler()
-	if file == nil || file == requested || len(schema.Variants(requested)) == 0 || !anyShredded(file) {
-		return requested, nil
+// variantGroupMatch tracks the file groups that matched one unshredded reader VARIANT group.
+type variantGroupMatch struct {
+	fileIdx int32
+	match   pathMatch
+	tied    bool
+	hasVar  bool
+	varIdx  int32
+}
+
+func (m *variantGroupMatch) record(fileIdx int32, rank pathMatch, isVar bool) {
+	switch {
+	case m.match == matchNone || rank < m.match:
+		m.fileIdx, m.match, m.tied = fileIdx, rank, false
+	case rank == m.match:
+		m.tied = true
 	}
-	// Only the metadata leaf is in every VARIANT layout, so it finds the file's group.
-	mapping := &columnSchemaMapping{}
-	groups := make(map[int]fileVariant) // by requested VARIANT group index
+	if isVar {
+		m.hasVar = true
+		if m.varIdx < 0 {
+			m.varIdx = fileIdx
+		}
+	}
+}
+
+// matchFileVariantGroups maps each unshredded reader VARIANT group to its matching shredded file VARIANT group.
+func matchFileVariantGroups(requested, file *schema.SchemaHandler, caseInsensitive bool) (map[int32]int32, error) {
+	unshredded := make(map[int32]bool)
 	for _, index := range schema.Variants(requested) {
-		// A VARIANT the request shreds itself is matched as written.
-		info := schema.VariantInfo(requested, index)
-		if shreddedLayout(info) {
-			continue
-		}
-		leaf := mapping.leafOrdinal(requested, pr.fileSchemaHandler, info.MetadataIdx, pr.caseInsensitive)
-		if leaf < 0 || len(mapping.leafPaths[leaf]) < 2 {
-			continue
-		}
-		elements := mapping.leafPaths[leaf]
-		group := slices.Index(file.SchemaElements, elements[len(elements)-2])
-		if fileInfo := schema.VariantInfo(file, int32(group)); fileInfo != nil && shreddedLayout(fileInfo) {
-			groups[int(index)] = fileVariant{index: group, names: elementNames(elements[:len(elements)-1])}
+		if !shreddedLayout(schema.VariantInfo(requested, index)) {
+			unshredded[index] = true
 		}
 	}
-	if len(groups) == 0 {
-		return requested, nil
+	if len(unshredded) == 0 {
+		return nil, nil
 	}
-	spliced, positions := spliceVariants(requested, file, groups)
-	spliced = schema.Snapshot(spliced)
-	return spliced, pr.checkFileVariants(spliced, file, groups, positions)
+
+	resolver := newColumnResolver(requested, func() *schema.SchemaHandler { return file }, caseInsensitive)
+	matched := make(map[int32]*variantGroupMatch)
+	for fileIdx := int32(1); int(fileIdx) < len(file.SchemaElements); fileIdx++ {
+		if schema.IsLeaf(file, fileIdx) {
+			continue
+		}
+		reqIdx, rank := resolver.resolveGroup(schema.ColumnPath(file, fileIdx))
+		if rank == matchNone || !unshredded[reqIdx] {
+			continue
+		}
+		gm := matched[reqIdx]
+		if gm == nil {
+			gm = &variantGroupMatch{match: matchNone, varIdx: -1}
+			matched[reqIdx] = gm
+		}
+		gm.record(fileIdx, rank, schema.VariantInfo(file, fileIdx) != nil)
+	}
+
+	groups := make(map[int32]int32)
+	for _, reqIdx := range schema.Variants(requested) {
+		gm := matched[reqIdx]
+		if gm == nil {
+			continue
+		}
+		fileIdx, err := resolveVariantGroupMatch(requested, file, reqIdx, gm)
+		if err != nil {
+			return nil, err
+		}
+		if fileIdx >= 0 {
+			groups[reqIdx] = fileIdx
+		}
+	}
+	return groups, nil
+}
+
+func resolveVariantGroupMatch(requested, file *schema.SchemaHandler, reqIdx int32, gm *variantGroupMatch) (int32, error) {
+	if gm.tied {
+		if gm.hasVar {
+			return -1, perr.Errorf(perr.ErrSchemaMismatch, "VARIANT %s matches several file groups", columnDisplayName(requested, reqIdx))
+		}
+		return -1, nil
+	}
+	fileInfo := schema.VariantInfo(file, gm.fileIdx)
+	if fileInfo == nil {
+		if gm.hasVar {
+			return -1, perr.Errorf(perr.ErrSchemaMismatch, "VARIANT %s conflicts with file group %s beside VARIANT %s",
+				columnDisplayName(requested, reqIdx), schema.Display(file, gm.fileIdx), schema.Display(file, gm.varIdx))
+		}
+		return -1, nil
+	}
+	if !shreddedLayout(fileInfo) {
+		return -1, nil
+	}
+	return gm.fileIdx, nil
 }
 
 // spliceVariants copies requested with each VARIANT in groups taking the children of its file group,
-// and returns where each group lands in the copy.
-func spliceVariants(requested, file *schema.SchemaHandler, groups map[int]fileVariant) (*schema.SchemaHandler, map[int]int32) {
+// and returns the bindings from each spliced group index to its matched file group index.
+func spliceVariants(requested, file *schema.SchemaHandler, groups map[int32]int32) (*schema.SchemaHandler, map[int32]int32) {
 	spliced := &schema.SchemaHandler{}
 	var splicedInfos []*schema.Tag
 	reqInfos := schema.Infos(requested)
 	fileInfos := schema.Infos(file)
-	positions := make(map[int]int32, len(groups))
+	bindings := make(map[int32]int32, len(groups))
 	for i := 0; i < len(requested.SchemaElements); {
-		group, ok := groups[i]
+		fileGroup, ok := groups[int32(i)]
 		if !ok {
 			spliced.SchemaElements = append(spliced.SchemaElements, requested.SchemaElements[i])
 			splicedInfos = append(splicedInfos, reqInfos[i])
@@ -66,12 +130,12 @@ func spliceVariants(requested, file *schema.SchemaHandler, groups map[int]fileVa
 			continue
 		}
 		// The requested group keeps its own names and annotation and takes the file's children.
-		positions[i] = int32(len(spliced.SchemaElements))
+		bindings[int32(len(spliced.SchemaElements))] = fileGroup
 		element := *requested.SchemaElements[i]
-		element.NumChildren = file.SchemaElements[group.index].NumChildren
+		element.NumChildren = file.SchemaElements[fileGroup].NumChildren
 		spliced.SchemaElements = append(spliced.SchemaElements, &element)
 		splicedInfos = append(splicedInfos, reqInfos[i])
-		for j, end := group.index+1, subtreeEnd(file.SchemaElements, group.index); j < end; j++ {
+		for j, end := int(fileGroup)+1, subtreeEnd(file.SchemaElements, int(fileGroup)); j < end; j++ {
 			child := *file.SchemaElements[j]
 			// As in a struct schema, an element carries its internal name.
 			child.Name = fileInfos[j].InName
@@ -81,41 +145,12 @@ func spliceVariants(requested, file *schema.SchemaHandler, groups map[int]fileVa
 		i = subtreeEnd(requested.SchemaElements, i)
 	}
 	schema.SetInfos(spliced, splicedInfos)
-	return spliced, positions
-}
-
-// checkFileVariants refuses a spliced VARIANT column that another file column matches more closely, as case folding allows.
-func (pr *ParquetReader) checkFileVariants(spliced, file *schema.SchemaHandler, groups map[int]fileVariant, positions map[int]int32) error {
-	mapping := &columnSchemaMapping{}
-	leaves := schema.Leaves(spliced)
-	for _, i := range slices.Sorted(maps.Keys(groups)) {
-		group := groups[i]
-		first, end := schema.LeafRange(spliced, positions[i])
-		for _, index := range leaves[first:end] {
-			// A column without one matching file leaf fails later, with the reason.
-			leaf := mapping.leafOrdinal(spliced, pr.fileSchemaHandler, index, pr.caseInsensitive)
-			if leaf >= 0 && !slices.Contains(mapping.leafPaths[leaf], file.SchemaElements[group.index]) {
-				return perr.Errorf(perr.ErrSchemaMismatch, "column %s reads file column %s, outside the file's VARIANT %s",
-					columnDisplayName(spliced, index), columnpath.Format(elementNames(mapping.leafPaths[leaf])), columnpath.Format(group.names))
-			}
-		}
-	}
-	return nil
+	return spliced, bindings
 }
 
 // shreddedLayout reports a VARIANT with typed_value columns or without a value column.
 func shreddedLayout(info *schema.VariantSchemaInfo) bool {
 	return info.IsShredded || info.ValueIdx < 0
-}
-
-// anyShredded reports whether any VARIANT of sh has a shredded layout.
-func anyShredded(sh *schema.SchemaHandler) bool {
-	for _, index := range schema.Variants(sh) {
-		if shreddedLayout(schema.VariantInfo(sh, index)) {
-			return true
-		}
-	}
-	return false
 }
 
 // subtreeEnd returns the index just past the element at i and all its descendants.

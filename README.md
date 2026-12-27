@@ -537,7 +537,8 @@ A shredded `typed_value` column reads as the VARIANT type the [shredding spec](h
 
 A `Reader[T]` reads a shredded VARIANT into a VARIANT field of `T` as well:
 
-- A VARIANT the reader schema leaves unshredded, such as a field of `T`, asks for a REQUIRED `metadata` and `value`, so the reader takes its columns from the file, whose `value` may be OPTIONAL or absent.
+- A VARIANT group is recognized only when its children use the exact lowercase Parquet names `metadata`, `value`, and at most one OPTIONAL `typed_value` with no extra children; a group with capitalized names (such as `Metadata`/`Value`) or extra children reads as a plain group.
+- A VARIANT the reader schema leaves unshredded, such as a field of `T`, asks for a REQUIRED `metadata` and `value`, so the reader matches it by group against the file (including across LIST/MAP wrapper aliases) and takes the file group's columns, whose `value` may be OPTIONAL or absent. Under case-insensitive matching, opening fails with `parquet.ErrSchemaMismatch` if a VARIANT matches several file groups or conflicts with a non-VARIANT group beside a VARIANT.
 - A VARIANT the reader schema shreds itself, with a `typed_value` or without a `value`, must match the file like any other column.
 
 Each VARIANT, whether a field, a LIST element or a MAP value, reads into one of these Go types:
