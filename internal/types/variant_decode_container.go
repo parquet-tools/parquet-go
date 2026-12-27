@@ -42,22 +42,39 @@ func (d variantDecoder) decodeObjectValue(data []byte, offset int, valueHeader u
 	return consumed, val, err
 }
 
-// decodeObjectSized decodes a variant object value with the given header field widths.
-func (d variantDecoder) decodeObjectSized(data []byte, offset int, valueHeader uint8, fieldIDSize, fieldOffsetSize int, budget *int) (int, any, error) {
+// objectLayout holds the validated header, field IDs, and value bounds of an encoded VARIANT object.
+type objectLayout struct {
+	fieldIDs    []uint64
+	offsets     []uint64
+	ends        map[uint64]uint64
+	valuesStart int
+	consumed    int
+	empty       bool
+}
+
+func (l objectLayout) valueRange(i int) (int, int) {
+	start := l.offsets[i]
+	end := l.offsets[i+1]
+	if l.ends != nil {
+		end = l.ends[start]
+	}
+	return l.valuesStart + int(start), l.valuesStart + int(end)
+}
+
+func parseObjectLayout(data []byte, offset int, valueHeader uint8, fieldIDSize, fieldOffsetSize int) (objectLayout, error) {
 	isLarge := (valueHeader>>4)&1 == 1
 	numElements, pos, err := readContainerElementCount(data, offset+1, isLarge, "object")
 	if err != nil {
-		return 0, nil, err
+		return objectLayout{}, err
 	}
 
 	// Historical parquet-go encodings omitted the required zero offset from empty containers.
 	if numElements == 0 && pos == len(data) && valueHeader == 0 {
-		return pos - offset, map[string]any{}, nil
+		return objectLayout{consumed: pos - offset, empty: true}, nil
 	}
 
-	// Read field IDs
 	if numElements > (len(data)-pos)/fieldIDSize {
-		return 0, nil, fmt.Errorf("not enough data for object field IDs")
+		return objectLayout{}, fmt.Errorf("not enough data for object field IDs")
 	}
 	fieldIDs := make([]uint64, numElements)
 	for i := range numElements {
@@ -65,9 +82,8 @@ func (d variantDecoder) decodeObjectSized(data []byte, offset int, valueHeader u
 		pos += fieldIDSize
 	}
 
-	// Read field offsets (numElements + 1)
 	if numElements+1 > (len(data)-pos)/fieldOffsetSize {
-		return 0, nil, fmt.Errorf("not enough data for object field offsets")
+		return objectLayout{}, fmt.Errorf("not enough data for object field offsets")
 	}
 	// Offsets stay uint64 until checked against the value, so a 32-bit int cannot wrap them.
 	fieldOffsets := make([]uint64, numElements+1)
@@ -76,43 +92,51 @@ func (d variantDecoder) decodeObjectSized(data []byte, offset int, valueHeader u
 		pos += fieldOffsetSize
 	}
 
-	// Decode values
 	valuesStart := pos
 	valuesLength := fieldOffsets[numElements]
 	// Every caller trims data to the end of this value, so an object that does not end where
 	// the data does has been read with the wrong widths, however well its parts parse.
 	if uint64(valuesStart)+valuesLength != uint64(len(data)) {
-		return 0, nil, fmt.Errorf("object is %d bytes, value carries %d", uint64(valuesStart-offset)+valuesLength, len(data)-offset)
+		return objectLayout{}, fmt.Errorf("object is %d bytes, value carries %d", uint64(valuesStart-offset)+valuesLength, len(data)-offset)
 	}
 	if numElements == 0 {
 		if valuesLength != 0 {
-			return 0, nil, fmt.Errorf("empty object has nonzero final offset")
+			return objectLayout{}, fmt.Errorf("empty object has nonzero final offset")
 		}
-		return valuesStart - offset, map[string]any{}, nil
+		return objectLayout{consumed: valuesStart - offset, empty: true}, nil
 	}
 
 	ends, err := objectValueEnds(fieldOffsets)
 	if err != nil {
+		return objectLayout{}, err
+	}
+	return objectLayout{
+		fieldIDs:    fieldIDs,
+		offsets:     fieldOffsets,
+		ends:        ends,
+		valuesStart: valuesStart,
+		consumed:    len(data) - offset,
+	}, nil
+}
+
+// decodeObjectSized decodes a variant object value with the given header field widths.
+func (d variantDecoder) decodeObjectSized(data []byte, offset int, valueHeader uint8, fieldIDSize, fieldOffsetSize int, budget *int) (int, any, error) {
+	layout, err := parseObjectLayout(data, offset, valueHeader, fieldIDSize, fieldOffsetSize)
+	if err != nil {
 		return 0, nil, err
+	}
+	if layout.empty {
+		return layout.consumed, map[string]any{}, nil
 	}
 
 	result := make(map[string]any)
-	for i := range numElements {
+	for i, fieldID := range layout.fieldIDs {
 		// Compared as uint64 so a 4-byte ID cannot wrap negative as a 32-bit int.
-		fieldID := fieldIDs[i]
 		if fieldID >= uint64(len(d.dictionary)) {
 			return 0, nil, fmt.Errorf("field ID %d exceeds dictionary size %d", fieldID, len(d.dictionary))
 		}
 		fieldName := d.dictionary[fieldID]
-
-		start := fieldOffsets[i]
-		end := fieldOffsets[i+1]
-		if ends != nil {
-			end = ends[start]
-		}
-		// objectValueEnds kept both within the value, which fits in an int.
-		valueOffset := valuesStart + int(start)
-		valueEnd := valuesStart + int(end)
+		valueOffset, valueEnd := layout.valueRange(i)
 		consumed, val, err := d.decodeVariantValueAt(data[:valueEnd], valueOffset, budget)
 		if err != nil {
 			// Field names are cut so a long one repeated at every level stays small.
@@ -123,7 +147,7 @@ func (d variantDecoder) decodeObjectSized(data []byte, offset int, valueHeader u
 		}
 		result[fieldName] = val
 	}
-	return len(data) - offset, result, nil
+	return layout.consumed, result, nil
 }
 
 func objectValueEnds(offsets []uint64) (map[uint64]uint64, error) {
