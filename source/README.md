@@ -74,6 +74,6 @@ Every range GET sends `If-Match` and validates the returned ETag and `Content-Ra
 
 ## HDFS
 
-`hdfs.NewReader(ctx, addresses, path, opts...)` fetches the file size via `Stat` and maintains a bounded LRU pool of open HDFS streams (default 256, configurable via `WithStreamLimit(int32(n))`). Sequential reads reuse an offset-matching idle stream when available; at capacity the least recently used idle stream is evicted, and waiting for a busy slot respects context cancellation. Configure user or an existing client with `WithUser` and `WithClient`.
+`hdfs.NewReader(ctx, addresses, path, opts...)` fetches the file size via `Stat` and maintains a bounded pool of open HDFS streams (default 256, configurable via `WithStreamLimit(int32(n))`). Reads prefer an idle stream already at the target offset and otherwise reuse the oldest idle stream before opening a new one; when all slots are busy, waiting respects context cancellation. Configure user or an existing client with `WithUser` and `WithClient`.
 
 An HDFS writer's `Close` makes up to six file-close attempts when the namenode reports pending replication. It waits 100 ms before the first retry and doubles the delay between attempts, for up to 3.1 seconds of backoff per call. `CloseContext` can interrupt these waits. Concurrent callers share the active close sequence. A waiting caller can cancel its own wait. An HDFS close RPC already in progress runs to completion. If replication is still pending, the writer rejects further writes and keeps its client open so the caller can retry `Close` or `CloseContext`.

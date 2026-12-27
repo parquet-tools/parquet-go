@@ -7,10 +7,6 @@
 
 parquet is a pure-Go library for reading and writing Apache Parquet files. It grew out of Xitong Zhang's [xitongsys/parquet-go](https://github.com/xitongsys/parquet-go); see [Acknowledgements](#acknowledgements).
 
-## Fixed-width API migration
-
-Use `int32` for row-group, column and schema indexes, batch size, compression level, truncation length, coordinate precision, decimal precision and scale, binary lengths and adapter stream limits. Check the range before converting runtime values. `Reader.Read` returns an `int64` row count and `PageHeaderInfo.Index` is `int64`. VARIANT object field IDs are `uint32`, including the map returned by `EncodeVariantMetadataSorted`. Mode and encryption enums use `int32`. Standard Go I/O byte counts and their context counterparts remain `int`.
-
 ## Highlights
 
 - Read and write flat and nested Parquet data.
@@ -25,6 +21,7 @@ Use `int32` for row-group, column and schema indexes, batch size, compression le
 
 - [Installation](#installation)
 - [Package Layout](#package-layout)
+  - [Integer Widths](#integer-widths)
 - [Quick Start](#quick-start)
   - [Write a File](#write-a-file)
   - [Read a File](#read-a-file)
@@ -66,7 +63,11 @@ parquet builds with the latest Go toolchain and is guaranteed to stay compatible
 
 ## Package Layout
 
-The core API lives in a single root package, `github.com/parquet-tools/parquet`, exposing `Reader[T]`, `ColumnReader`, `Writer[T]`, `CSVWriter`, `JSONWriter`, functional options, schema helpers, and logical type helpers. Generated Apache Parquet Thrift definitions live in `github.com/parquet-tools/parquet/format`, and storage adapters live in separate Go sub-modules under `source/{azblob,gcs,gocloud,hdfs,http,s3,swift}`. `source/http` used to ship in the root module; its import path is unchanged, so add it with `go get github.com/parquet-tools/parquet/source/http`, which also moves the root module to v0.8.0 or later.
+The core API lives in a single root package, `github.com/parquet-tools/parquet`, exposing `Reader[T]`, `ColumnReader`, `Writer[T]`, `CSVWriter`, `JSONWriter`, functional options, schema helpers, and logical type helpers. Generated Apache Parquet Thrift definitions live in `github.com/parquet-tools/parquet/format`, and storage adapters live in separate Go sub-modules under `source/{azblob,gcs,gocloud,hdfs,http,s3,swift}`.
+
+### Integer Widths
+
+Use `int32` for row-group, column and schema indexes, batch size, compression level, truncation length, coordinate precision, decimal precision and scale, binary lengths and adapter stream limits. Check the range before converting runtime values. `Reader.Read` returns an `int64` row count and `PageHeaderInfo.Index` is `int64`. VARIANT object field IDs are `uint32`, including the map returned by `EncodeVariantMetadataSorted`. Mode and encryption enums use `int32`. Standard Go I/O byte counts and their context counterparts remain `int`.
 
 ## Quick Start
 
@@ -225,7 +226,7 @@ Each reader limit defaults to 256 MB. Parquet allows larger pages and values. If
 - **Page inspection.** Methods that read page bodies, such as `ReadDictionaryPageValues`, enforce the limits. For a `FIXED_LEN_BYTE_ARRAY` dictionary with zero entries, inspection requires an empty uncompressed body. `GetAllPageHeaders` and `GetFirstDataPageHeader` skip plaintext bodies and check only encrypted page lengths.
 - **Dictionary counts.** A dictionary page declaring more entries than its body can hold fails before any entry is decoded, in inspection as in normal reads.
 - **Column chunks with no pages.** The reader uses the footer row count to synthesize null rows. Disabling `parquet.WithMaxPageSize` keeps the default cap on those rows.
-- **Footer and page indexes.** The reader rejects a footer, column index, or offset index whose length runs past the end of the file, before reading it. No option disables this check. The reader skips it only when the source cannot report the file size, such as an S3 object whose HEAD response has no `Content-Length`.
+- **Footer and page indexes.** The reader rejects a footer, column index, or offset index whose length runs past the end of the file, before reading it. No option disables this check.
 
 Data pages are decoded incrementally in batches of at most 1,024 values. Encoded runs remain compressed between reads, so a small page declaring a large value count does not allocate a whole page of decoded levels or values. This also applies to pages processed during skips and preserves support for large, highly compressible pages. Requested rows, including all elements of a repeated row, still require memory proportional to the returned data. Batching does not bound total reader memory: encoded page and decompression buffers remain page-sized. BYTE_STREAM_SPLIT currently copies and retains the entire encoded section for byte-lane access (non-null value count × physical type width), after validating its size against the bytes present.
 
@@ -307,9 +308,8 @@ A struct field is a group, and it keeps the `convertedtype` or `logicaltype` its
 - A struct can spell out a LIST or MAP level by level, such as a `convertedtype=MAP` struct holding a repeated `entries` struct. The writer gives the levels the spec's names and rejects levels that do not form the LIST or MAP, as [Logical Types](#logical-types) describes.
 - Reading the file back into the same struct matches the levels by position.
 - An annotation that does not fit a group, such as `convertedtype=UTF8`, fails the schema. A reader drops it.
-- Struct annotations used to be dropped, so such a struct wrote a plain group.
 
-An untagged embedded struct (or pointer to one) promotes its exported tagged fields into the enclosing struct's schema (not into a VARIANT struct). Promotion follows Go's visibility and shadowing rules: shadowed, ambiguous, and unexported promoted fields are omitted, while a tagged embedded struct stays a nested group. `NewSchemaHandlerFromStruct` used to ignore untagged embedded structs.
+An untagged embedded struct (or pointer to one) promotes its exported tagged fields into the enclosing struct's schema (not into a VARIANT struct). Promotion follows Go's visibility and shadowing rules: shadowed, ambiguous, and unexported promoted fields are omitted, while a tagged embedded struct stays a nested group.
 
 ### JSON Schema
 
@@ -327,7 +327,6 @@ A field without a `type` is a group. It keeps the `convertedtype` or `logicaltyp
 
 - A LIST or MAP can be spelled out level by level, while `type=LIST` and `type=MAP` build the levels for you. Writers reject levels that do not form the LIST or MAP, as [Logical Types](#logical-types) describes.
 - An annotation that does not fit a group, such as `convertedtype=UTF8`, fails the schema.
-- Group annotations used to be dropped.
 
 A spelled-out LIST or MAP takes JSON rows shaped the way it reads back:
 
@@ -439,7 +438,7 @@ Writers and `ValidateSchema` also reject a LIST or MAP group whose levels do not
 - A MAP is OPTIONAL or REQUIRED and holds one REPEATED group of a REQUIRED key and an optional value that is not REPEATED. A `MAP_KEY_VALUE` group outside a MAP counts as a MAP.
 - The root carries no annotation.
 
-Such schemas used to be written as given. Readers accept all of them, in files and in read schemas.
+Readers accept all of them, in files and in read schemas.
 
 Readers can recover data even when `ValidateSchema` reports an incompatible annotation. For [unsupported annotations](https://github.com/apache/parquet-format/blob/master/LogicalTypes.md#unsupported-logical-types) in the file or a requested schema, readers use the physical type alone. For example, a field declared `INT32` with logical type `STRING` and converted type `UINT_32` is read as `int32`. For groups with children, readers ignore an extraneous physical type and retain compatible group annotations. The original schema remains in the footer. The reader ignores column indexes and min/max bounds with unreliable ordering. A request for an actual text column with physical type `BYTE_ARRAY` still fails against `INT32`. Malformed schema trees and unreadable data can also prevent recovery.
 
@@ -534,7 +533,6 @@ A shredded `typed_value` column reads as the VARIANT type the [shredding spec](h
 - A `DATE`, `TIME`, `TIMESTAMP`, `DECIMAL` or `UUID` column, an `INT(8)` or `INT(16)` column and an unannotated `BYTE_ARRAY` read as that VARIANT type, not as the physical value.
 - A type the spec does not list, such as an unsigned integer, a `DECIMAL` of more than 38 digits, or a fixed-length byte array that is neither a `DECIMAL` nor a 16-byte `UUID`, fails with `is not a type a shredded VARIANT can use`, even when no row holds a value.
 - An annotation the physical type cannot hold, such as `DECIMAL(12, 2)` on `INT32`, is dropped first, as for any column (see [Logical Types](#logical-types)), so the column is judged by its physical type alone.
-- These columns used to read as their physical values, so a `DATE` came back as an integer and a binary as a string, and the unlisted types read without an error.
 
 A `Reader[T]` reads a shredded VARIANT into a VARIANT field of `T` as well:
 
@@ -663,8 +661,6 @@ A `REPEATED` field takes a JSON array of its elements, as a Go row takes a slice
 
 - A bare value fails with `REPEATED and takes a JSON array of its elements`, and so does an object for a `REPEATED` group.
 - An array inside that array fails with `not an array inside its array`, except in a `VARIANT`, whose elements are whole VARIANTs and can be arrays.
-- A bare value used to be written as an empty field, losing it, or in a `VARIANT` as the field's one element.
-- An array inside the array used to crash the writer at `Close`.
 
 Both spellings of an integer annotation behave identically, which matters because a schema built from a tag carries both while a schema built from raw `format.SchemaElement` values may carry only the converted type. An annotation the physical type cannot hold, such as `INT_8` on an `INT64` column, is not applied at all: the column's own range decides, since that is what the read path renders. When a schema element carries a logical type, that alone decides, as it does on read: a converted `INT_8` under a logical `DATE` is not applied either.
 
@@ -831,7 +827,7 @@ The reader recognizes LIST and MAP groups by their annotation and structure.
 - Some repeated groups are the list element itself, not a wrapper, whatever they are named. This applies when the group's only field is itself repeated, or when the group is named `array` or `<list>_tuple`. This is the Parquet spec's legacy rule, and a typed read never skips such a group as a wrapper. It matches the file's repeated field by position when its own schema has one too, so a field read as `l_tuple` can read a file's `array`. The same goes for a repeated field directly under the LIST, whether a leaf or a group of several fields. Without a schema these infer as a struct holding the repeated field, and `parquet.ConvertToJSONFriendly` renders them as a list of that element, so `[{"element":[1,2]},{"element":[3]}]` for a `list` group around a repeated `element`.
 - Such an element can itself be a LIST, legacy or three-level, or a MAP. parquet-avro's default layout for nested arrays has a legacy one: `l (LIST) { repeated group array (LIST) { repeated int32 array } }`. Every value, empty inner list and empty map reads, whatever the levels are named, and `parquet.ConvertToJSONFriendly` renders a list of lists, such as `[[1,2],[],[3]]`, or a list of maps.
 - Without a schema, a three-level LIST element infers as a slice and a MAP element with a value as a map. A legacy LIST element infers as a struct, as above.
-- A MAP's repeated group and its two fields can have any names. The first field is the key and the second the value, whatever they are called. For example, Impala names the repeated group `map`, and some writers use `entries`. Such a file reads into a Go map declared with `type=MAP`. Without a schema it infers as a map, where it used to infer as a struct holding the repeated group.
+- A MAP's repeated group and its two fields can have any names. The first field is the key and the second the value, whatever they are called. For example, Impala names the repeated group `map`, and some writers use `entries`. Such a file reads into a Go map declared with `type=MAP`. Without a schema it infers as a map.
 - A group annotated `MAP_KEY_VALUE` that is not inside a MAP reads as a MAP. Some old writers used that annotation in place of `MAP`, and the spec's backward-compatibility rules accept it.
 - A MAP may omit its value, as [MAPs without a value](#maps-without-a-value) describes.
 
@@ -839,8 +835,7 @@ Writers always use the spec's LIST and MAP level names, whatever schema they are
 
 - A three-level LIST's repeated group and element are named `list` and `element`.
 - A MAP's repeated group and its fields are named `key_value`, `key` and `value`, or just `key_value` and `key` in a MAP without a value.
-- A legacy LIST, such as a two-level one or one whose repeated group is named `array` or `<list>_tuple`, is rejected, as [Logical Types](#logical-types) describes. Such LISTs used to be written as given.
-- A JSON schema, `*parquet.SchemaHandler` or `[]*format.SchemaElement` with other names used to keep them. Examples are a schema copied from an Athena or Impala file, and a JSON `type=LIST` field whose element has another name.
+- A legacy LIST, such as a two-level one or one whose repeated group is named `array` or `<list>_tuple`, is rejected, as [Logical Types](#logical-types) describes.
 - A MAP annotated `MAP_KEY_VALUE` is written as `MAP`.
 - `WithColumnEncrypted` paths use these names too, so a MAP key column is `parquet.ColumnPath{"m", "key_value", "key"}` and a LIST element column is `parquet.ColumnPath{"l", "list", "element"}`.
 
@@ -851,7 +846,6 @@ The spec lets a MAP leave out its value. Go has no map type for keys alone, so:
 - Such a MAP reads as a struct holding its repeated group of keys. A struct that spells out the levels, tagged `convertedtype=MAP`, reads and writes one, matching a file's levels by position whatever their names.
 - `parquet.ConvertToJSONFriendly` renders it as an array of its keys, such as `{"tags":["a","b"]}`, as PyArrow and Polars read it. `JSONWriter` takes the same array, so its rows round-trip whatever names the schema gives the levels.
 - DuckDB and Spark reject such files, and hyparquet reads them as a group of `key_value` structs.
-- It used to render as, and `JSONWriter` used to take, an object holding the repeated group.
 
 This struct reads and writes a MAP of string keys named `tags`:
 
@@ -935,7 +929,7 @@ Compression notes:
 - Set a file-level codec with `parquet.WithCompressionCodec`.
 - Set a per-column codec with a struct tag such as `parquet:"name=col, compression=GZIP"`.
 - Set codec-level compression levels with `parquet.WithCompressionLevel(codec, level)`. To override that level for one column, use a tag such as `compression=GZIP:9` in a Go struct, JSON schema, or CSV metadata.
-- `LZ4` and `LZ4_RAW` write with the fast compressor by default and at level 0, so a column tag such as `compression=LZ4_RAW:0` can return to it. Levels 1 to 9 select the high-compression compressor at `lz4.Level1` through `lz4.Level9`, and other levels are rejected. An `LZ4_RAW` level used to be a raw search depth, where 0 meant no limit, so pick a level from this range instead.
+- `LZ4` and `LZ4_RAW` write with the fast compressor by default and at level 0, so a column tag such as `compression=LZ4_RAW:0` can return to it. Levels 1 to 9 select the high-compression compressor at `lz4.Level1` through `lz4.Level9`, and other levels are rejected.
 - `LZ4` is deprecated and ambiguous: files in the wild carry either the Hadoop block framing that parquet-mr writes or the framed LZ4 format. Reads accept both, detected from the payload. Writes emit the Hadoop block framing, so a file written with `LZ4` is readable by parquet-mr and Arrow. Use `LZ4_RAW`, which uses raw LZ4 blocks and is the preferred LZ4 variant in the Parquet specification.
 - Readers enforce a decoded page size limit, defaulting to 256 MB, set with `parquet.WithMaxDecompressedSize`.
 
@@ -966,7 +960,6 @@ Reader types:
 A `map[string]any` row, and a map for a group inside one, is keyed by the schema's Go field names (`inname`), not its column names:
 
 - A key that names no field fails the write, and the error reports that key even when it leaves a REQUIRED field missing. When the key is one field's column name, or differs from one field's Go name only in case, the error names that Go field.
-- Such a key used to be ignored, leaving its field null or failing it as missing.
 - `JSONWriter` takes column names and still ignores properties that name no field.
 
 When a reader infers its schema or a writer takes `[]*format.SchemaElement`, each sibling column gets a distinct Go field name. If multiple file names map to the same Go name, a unique exact spelling keeps it. Otherwise, the first sibling in schema order keeps it. The others get the first available numeric suffix starting at `_1`. For example, `foo` and `Foo` become `Foo_1` and `Foo`, while `a-b` and `a45b` in that order become `A45b` and `A45b_1`.
