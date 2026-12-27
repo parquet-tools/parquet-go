@@ -10,7 +10,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/parquet-tools/parquet"
-	"github.com/parquet-tools/parquet/internal/common"
 )
 
 // readClient is the subset of *s3.Client required by Reader.
@@ -98,7 +97,7 @@ func NewReader(ctx context.Context, bucket, key string, opts ...ReaderOption) (*
 	var client readClient
 	switch {
 	case cfg.clientSet:
-		if common.IsNil(cfg.client) {
+		if isNil(cfg.client) {
 			return nil, fmt.Errorf("client is nil")
 		}
 		client = cfg.client
