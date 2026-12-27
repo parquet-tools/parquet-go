@@ -41,15 +41,15 @@ func TestNewShreddedPrimitive(t *testing.T) {
 		se   *format.SchemaElement
 		want ShreddedPrimitive
 	}{
-		"boolean":          {se: shreddedColumn(format.Type_BOOLEAN, nil)},
+		"boolean":          {se: shreddedColumn(format.Type_BOOLEAN, nil), want: ShreddedPrimitive{primitive: variantPrimitiveTrue}},
 		"int8":             {se: shreddedColumn(format.Type_INT32, integer(8, true)), want: ShreddedPrimitive{primitive: variantPrimitiveInt8}},
 		"int16":            {se: shreddedColumn(format.Type_INT32, integer(16, true)), want: ShreddedPrimitive{primitive: variantPrimitiveInt16}},
-		"int32":            {se: shreddedColumn(format.Type_INT32, nil)},
-		"int32_annotated":  {se: shreddedColumn(format.Type_INT32, integer(32, true))},
-		"int64":            {se: shreddedColumn(format.Type_INT64, nil)},
-		"int64_annotated":  {se: shreddedColumn(format.Type_INT64, integer(64, true))},
-		"float":            {se: shreddedColumn(format.Type_FLOAT, nil)},
-		"double":           {se: shreddedColumn(format.Type_DOUBLE, nil)},
+		"int32":            {se: shreddedColumn(format.Type_INT32, nil), want: ShreddedPrimitive{primitive: variantPrimitiveInt32}},
+		"int32_annotated":  {se: shreddedColumn(format.Type_INT32, integer(32, true)), want: ShreddedPrimitive{primitive: variantPrimitiveInt32}},
+		"int64":            {se: shreddedColumn(format.Type_INT64, nil), want: ShreddedPrimitive{primitive: variantPrimitiveInt64}},
+		"int64_annotated":  {se: shreddedColumn(format.Type_INT64, integer(64, true)), want: ShreddedPrimitive{primitive: variantPrimitiveInt64}},
+		"float":            {se: shreddedColumn(format.Type_FLOAT, nil), want: ShreddedPrimitive{primitive: variantPrimitiveFloat}},
+		"double":           {se: shreddedColumn(format.Type_DOUBLE, nil), want: ShreddedPrimitive{primitive: variantPrimitiveDouble}},
 		"decimal4":         {se: shreddedColumn(format.Type_INT32, decimal(9, 4)), want: ShreddedPrimitive{primitive: variantPrimitiveDecimal4, scale: 4}},
 		"decimal8":         {se: shreddedColumn(format.Type_INT64, decimal(18, 9)), want: ShreddedPrimitive{primitive: variantPrimitiveDecimal8, scale: 9}},
 		"decimal16_binary": {se: shreddedColumn(format.Type_BYTE_ARRAY, decimal(38, 9)), want: ShreddedPrimitive{primitive: variantPrimitiveDecimal16, scale: 9}},
@@ -69,15 +69,15 @@ func TestNewShreddedPrimitive(t *testing.T) {
 			want: ShreddedPrimitive{primitive: variantPrimitiveTimestampNTZNano},
 		},
 		"binary": {se: shreddedColumn(format.Type_BYTE_ARRAY, nil), want: ShreddedPrimitive{primitive: variantPrimitiveBinary}},
-		"string": {se: shreddedColumn(format.Type_BYTE_ARRAY, &format.LogicalType{STRING: format.NewStringType()})},
+		"string": {se: shreddedColumn(format.Type_BYTE_ARRAY, &format.LogicalType{STRING: format.NewStringType()}), want: ShreddedPrimitive{primitive: variantPrimitiveString}},
 		"uuid":   {se: uuid, want: ShreddedPrimitive{primitive: variantPrimitiveUUID}},
 		// A converted type stands in for a missing logical type.
 		"converted_int8":      {se: converted(format.Type_INT32, format.ConvertedType_INT_8), want: ShreddedPrimitive{primitive: variantPrimitiveInt8}},
-		"converted_int64":     {se: converted(format.Type_INT64, format.ConvertedType_INT_64)},
+		"converted_int64":     {se: converted(format.Type_INT64, format.ConvertedType_INT_64), want: ShreddedPrimitive{primitive: variantPrimitiveInt64}},
 		"converted_decimal":   {se: converted(format.Type_INT32, format.ConvertedType_DECIMAL), want: ShreddedPrimitive{primitive: variantPrimitiveDecimal4, scale: 2}},
 		"converted_date":      {se: converted(format.Type_INT32, format.ConvertedType_DATE), want: ShreddedPrimitive{primitive: variantPrimitiveDate}},
 		"converted_timestamp": {se: converted(format.Type_INT64, format.ConvertedType_TIMESTAMP_MICROS), want: ShreddedPrimitive{primitive: variantPrimitiveTimestampMicro}},
-		"converted_utf8":      {se: converted(format.Type_BYTE_ARRAY, format.ConvertedType_UTF8)},
+		"converted_utf8":      {se: converted(format.Type_BYTE_ARRAY, format.ConvertedType_UTF8), want: ShreddedPrimitive{primitive: variantPrimitiveString}},
 	}
 	for name, tc := range accepted {
 		t.Run(name, func(t *testing.T) {
@@ -210,4 +210,83 @@ func TestShreddedPrimitiveDecodes(t *testing.T) {
 	decoded, err := ConvertVariantValue(Variant{Metadata: EncodeVariantMetadata([]string{"d"}), Value: encoded})
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"d": "2024-11-07"}, decoded)
+}
+
+func TestShreddedPrimitiveEncode(t *testing.T) {
+	primitive := func(p, scale uint8) ShreddedPrimitive { return ShreddedPrimitive{primitive: p, scale: scale} }
+	longStr := string(make([]byte, 70))
+	tests := map[string]struct {
+		p       ShreddedPrimitive
+		val     any
+		want    []byte
+		decoded any
+	}{
+		"nil":          {p: primitive(variantPrimitiveInt32, 0)},
+		"bool_true":    {p: primitive(variantPrimitiveTrue, 0), val: true, want: EncodeVariantBool(true), decoded: true},
+		"bool_false":   {p: primitive(variantPrimitiveTrue, 0), val: false, want: EncodeVariantBool(false), decoded: false},
+		"int8":         {p: primitive(variantPrimitiveInt8, 0), val: int32(-128), want: EncodeVariantInt8(-128), decoded: int8(-128)},
+		"int16":        {p: primitive(variantPrimitiveInt16, 0), val: int32(32767), want: EncodeVariantInt16(32767), decoded: int16(32767)},
+		"int32":        {p: primitive(variantPrimitiveInt32, 0), val: int32(42), want: EncodeVariantInt32(42), decoded: int32(42)},
+		"int64":        {p: primitive(variantPrimitiveInt64, 0), val: int64(1 << 40), want: EncodeVariantInt64(1 << 40), decoded: int64(1 << 40)},
+		"float":        {p: primitive(variantPrimitiveFloat, 0), val: float32(1.5), want: EncodeVariantFloat(1.5), decoded: float32(1.5)},
+		"double":       {p: primitive(variantPrimitiveDouble, 0), val: float64(2.25), want: EncodeVariantDouble(2.25), decoded: float64(2.25)},
+		"string_short": {p: primitive(variantPrimitiveString, 0), val: "hi", want: EncodeVariantString("hi"), decoded: "hi"},
+		"string_long":  {p: primitive(variantPrimitiveString, 0), val: longStr, want: EncodeVariantString(longStr), decoded: longStr},
+		"bytes_short":  {p: primitive(variantPrimitiveString, 0), val: []byte("hi"), want: EncodeVariantString("hi"), decoded: "hi"},
+		"bytes_long":   {p: primitive(variantPrimitiveString, 0), val: []byte(longStr), want: EncodeVariantString(longStr), decoded: longStr},
+		"binary":       {p: primitive(variantPrimitiveBinary, 0), val: "\x0a\x0b", want: []byte{0x3c, 2, 0, 0, 0, 0x0a, 0x0b}, decoded: "Cgs="},
+		"date":         {p: primitive(variantPrimitiveDate, 0), val: int32(20034), want: []byte{0x2c, 0x42, 0x4e, 0x00, 0x00}, decoded: "2024-11-07"},
+		"decimal4":     {p: primitive(variantPrimitiveDecimal4, 2), val: int32(1234), want: []byte{0x20, 0x02, 0xd2, 0x04, 0, 0}, decoded: "12.34"},
+		"decimal8":     {p: primitive(variantPrimitiveDecimal8, 3), val: int64(1005), want: []byte{0x24, 0x03, 0xed, 0x03, 0, 0, 0, 0, 0, 0}, decoded: "1.005"},
+		"decimal16":    {p: primitive(variantPrimitiveDecimal16, 2), val: "\x01\x02", want: []byte{0x28, 0x02, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, decoded: "2.58"},
+		"time":         {p: primitive(variantPrimitiveTimeNTZ, 0), val: int64(1_000_000), want: []byte{0x44, 0x40, 0x42, 0x0f, 0, 0, 0, 0, 0}, decoded: "00:00:01.000000"},
+		"timestamp":    {p: primitive(variantPrimitiveTimestampMicro, 0), val: int64(0), want: []byte{0x30, 0, 0, 0, 0, 0, 0, 0, 0}, decoded: "1970-01-01T00:00:00.000000Z"},
+		"uuid": {
+			p: primitive(variantPrimitiveUUID, 0), val: "\xf2\x4f\x9b\x64\x81\xfa\x49\xd1\xb7\x4e\x8c\x09\xa6\xe3\x1c\x56",
+			want:    []byte{0x50, 0xf2, 0x4f, 0x9b, 0x64, 0x81, 0xfa, 0x49, 0xd1, 0xb7, 0x4e, 0x8c, 0x09, 0xa6, 0xe3, 0x1c, 0x56},
+			decoded: "f24f9b64-81fa-49d1-b74e-8c09a6e31c56",
+		},
+	}
+	emptyMeta := EncodeVariantMetadata(nil)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, err := tc.p.Encode(tc.val)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			if tc.want != nil {
+				decoded, err := ConvertVariantValue(Variant{Metadata: emptyMeta, Value: got})
+				require.NoError(t, err)
+				require.Equal(t, tc.decoded, decoded)
+			}
+		})
+	}
+
+	failures := map[string]struct {
+		p       ShreddedPrimitive
+		val     any
+		message string
+	}{
+		"bool_type":    {primitive(variantPrimitiveTrue, 0), int32(1), "int32 is not a BOOLEAN"},
+		"int8_range":   {primitive(variantPrimitiveInt8, 0), int32(128), "128 is not an INT(8)"},
+		"int16_range":  {primitive(variantPrimitiveInt16, 0), int32(-32769), "-32769 is not an INT(16)"},
+		"int32_type":   {primitive(variantPrimitiveInt32, 0), int64(1), "int64 is not an INT32"},
+		"int64_type":   {primitive(variantPrimitiveInt64, 0), int32(1), "int32 is not an INT64"},
+		"float_type":   {primitive(variantPrimitiveFloat, 0), float64(1), "float64 is not a FLOAT"},
+		"double_type":  {primitive(variantPrimitiveDouble, 0), float32(1), "float32 is not a DOUBLE"},
+		"string_type":  {primitive(variantPrimitiveString, 0), int32(1), "int32 is not a STRING"},
+		"binary_type":  {primitive(variantPrimitiveBinary, 0), int32(1), "int32 is not byte-backed"},
+		"date_type":    {primitive(variantPrimitiveDate, 0), int64(1), "int64 is not a DATE"},
+		"dec4_type":    {primitive(variantPrimitiveDecimal4, 0), int64(1), "int64 is not a DECIMAL on INT32"},
+		"dec8_type":    {primitive(variantPrimitiveDecimal8, 0), int32(1), "int32 is not a DECIMAL on INT64"},
+		"dec16_type":   {primitive(variantPrimitiveDecimal16, 0), int32(1), "int32 is not byte-backed"},
+		"ts_type":      {primitive(variantPrimitiveTimestampMicro, 0), int32(1), "int32 is not a TIME or TIMESTAMP"},
+		"uuid_len":     {primitive(variantPrimitiveUUID, 0), "abc", "of 3 bytes is not 16 bytes long"},
+		"unknown_prim": {ShreddedPrimitive{}, int32(1), "unknown shredded VARIANT primitive"},
+	}
+	for name, tc := range failures {
+		t.Run(name, func(t *testing.T) {
+			_, err := tc.p.Encode(tc.val)
+			require.ErrorContains(t, err, tc.message)
+		})
+	}
 }
