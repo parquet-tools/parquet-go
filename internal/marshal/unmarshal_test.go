@@ -1,6 +1,7 @@
 package marshal
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -595,4 +596,53 @@ func TestUnmarshal_LogicalTypeOnlyList(t *testing.T) {
 	dst := []row{}
 	require.NoError(t, Unmarshal(tmap, 0, len(src), &dst, sh))
 	require.Equal(t, []row{src[0].(row), src[1].(row)}, dst)
+}
+
+func BenchmarkUnmarshalWideNested(b *testing.B) {
+	const groups, perGroup, rows = 20, 10, 4096
+	leafFields := make([]reflect.StructField, perGroup)
+	for j := range perGroup {
+		leafFields[j] = reflect.StructField{
+			Name: fmt.Sprintf("V%d", j),
+			Type: reflect.TypeFor[int64](),
+			Tag:  reflect.StructTag(fmt.Sprintf(`parquet:"name=v%d, type=INT64"`, j)),
+		}
+	}
+	innerType := reflect.StructOf(leafFields)
+	midType := reflect.StructOf([]reflect.StructField{{
+		Name: "Inner",
+		Type: innerType,
+		Tag:  `parquet:"name=inner"`,
+	}})
+	outerFields := make([]reflect.StructField, groups)
+	for i := range groups {
+		outerFields[i] = reflect.StructField{
+			Name: fmt.Sprintf("G%d", i),
+			Type: midType,
+			Tag:  reflect.StructTag(fmt.Sprintf(`parquet:"name=g%d"`, i)),
+		}
+	}
+	rowType := reflect.StructOf(outerFields)
+	sh, err := schema.NewSchemaHandlerFromStruct(reflect.New(rowType).Interface())
+	require.NoError(b, err)
+
+	src := make([]any, rows)
+	for r := range rows {
+		row := reflect.New(rowType).Elem()
+		for i := range groups {
+			inner := row.Field(i).Field(0)
+			for j := range perGroup {
+				inner.Field(j).SetInt(int64(r + i*perGroup + j))
+			}
+		}
+		src[r] = row.Interface()
+	}
+	tables, err := encodeRows(src, sh)
+	require.NoError(b, err)
+
+	sliceType := reflect.SliceOf(rowType)
+	for b.Loop() {
+		dst := reflect.New(sliceType)
+		require.NoError(b, Unmarshal(tables, 0, rows, dst.Interface(), sh))
+	}
 }

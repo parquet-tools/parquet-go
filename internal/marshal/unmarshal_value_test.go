@@ -341,8 +341,8 @@ func TestFieldByIndex(t *testing.T) {
 
 func TestHandleStructUnexportedEmbeddedPointer(t *testing.T) {
 	var o embeddedOuter
-	s := &unmarshalState{}
 	tc := &tableContext{path: []string{"Root", "C"}, definitionLevels: []int32{0, 0}}
+	s := &unmarshalState{fields: make([]structFieldCache, len(tc.path))}
 	_, _, _, err := s.handleStruct(reflect.ValueOf(&o).Elem(), tc, 0, 0)
 	require.EqualError(t, err, `field "C": cannot set embedded pointer to unexported struct marshal.embeddedHidden`)
 }
