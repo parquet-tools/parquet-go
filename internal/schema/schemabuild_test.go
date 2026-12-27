@@ -702,6 +702,156 @@ func TestNewSchemaHandlerFromStruct_ByteArraySlice(t *testing.T) {
 	require.ErrorContains(t, err, "create schema from tag map")
 }
 
+func TestNewSchemaHandlerFromStruct_LeafGoTypeValidation(t *testing.T) {
+	type doublePtrNode struct {
+		Next **doublePtrNode `parquet:"name=next, type=INT32"`
+	}
+	type taggedStruct struct {
+		A int32 `parquet:"name=a, type=INT32"`
+	}
+	type untaggedStruct struct {
+		A int32
+	}
+	type myBool bool
+	type myInt int32
+	type myFloat float64
+	type myStr string
+	type myBytes []byte
+
+	accepted := map[string]any{
+		"bool": new(struct {
+			V myBool `parquet:"name=v, type=BOOLEAN"`
+		}),
+		"int32": new(struct {
+			V myInt `parquet:"name=v, type=INT32"`
+		}),
+		"double_ptr_int32": new(struct {
+			V **int32 `parquet:"name=v, type=INT32"`
+		}),
+		"int64_float": new(struct {
+			V myFloat `parquet:"name=v, type=INT64"`
+		}),
+		"float_int": new(struct {
+			V int32 `parquet:"name=v, type=FLOAT"`
+		}),
+		"double_float": new(struct {
+			V float64 `parquet:"name=v, type=DOUBLE"`
+		}),
+		"string_utf8": new(struct {
+			V myStr `parquet:"name=v, type=BYTE_ARRAY, convertedtype=UTF8"`
+		}),
+		"bytes_binary": new(struct {
+			V myBytes `parquet:"name=v, type=BYTE_ARRAY"`
+		}),
+		"flba_bytes": new(struct {
+			V []byte `parquet:"name=v, type=FIXED_LEN_BYTE_ARRAY, length=4"`
+		}),
+		"int96_bytes": new(struct {
+			V []byte `parquet:"name=v, type=INT96"`
+		}),
+		"interface_leaf": new(struct {
+			V any `parquet:"name=v, type=INT32"`
+		}),
+		"variant_dbl_ptr": new(struct {
+			V **untaggedStruct `parquet:"name=v, type=VARIANT"`
+		}),
+		"variant_self_ptr": new(struct {
+			V selfPointer `parquet:"name=v, type=VARIANT"`
+		}),
+		"repeated_variant_any": new(struct {
+			V []any `parquet:"name=v, type=VARIANT, repetitiontype=REPEATED"`
+		}),
+		"repeated_variant_dbl_ptr": new(struct {
+			V []**untaggedStruct `parquet:"name=v, type=VARIANT, repetitiontype=REPEATED"`
+		}),
+		"repeated_variant_byte_slices": new(struct {
+			V [][]byte `parquet:"name=v, type=VARIANT, repetitiontype=REPEATED"`
+		}),
+	}
+	for name, obj := range accepted {
+		t.Run("accept/"+name, func(t *testing.T) {
+			_, err := NewSchemaHandlerFromStruct(obj)
+			require.NoError(t, err)
+		})
+	}
+
+	rejected := map[string]struct {
+		obj    any
+		errMsg string
+	}{
+		"double_ptr_recursive_struct": {new(doublePtrNode), "field [Next]: INT32 does not accept schema.doublePtrNode"},
+		"double_ptr_struct": {new(struct {
+			V **untaggedStruct `parquet:"name=v, type=INT32"`
+		}), "field [V]: INT32 does not accept schema.untaggedStruct"},
+		"double_ptr_map": {new(struct {
+			V **map[string]int32 `parquet:"name=v, type=INT32"`
+		}), "field [V]: INT32 does not accept map[string]int32"},
+		"double_ptr_bytes_on_int32": {new(struct {
+			V **[]byte `parquet:"name=v, type=INT32"`
+		}), "field [V]: INT32 does not accept []uint8"},
+		"array_on_flba": {new(struct {
+			V [4]byte `parquet:"name=v, type=FIXED_LEN_BYTE_ARRAY, length=4"`
+		}), "field [V]: FIXED_LEN_BYTE_ARRAY does not accept [4]uint8"},
+		"array_on_int32": {new(struct {
+			V [2]int32 `parquet:"name=v, type=INT32"`
+		}), "field [V]: INT32 does not accept [2]int32"},
+		"bool_on_int32": {new(struct {
+			V bool `parquet:"name=v, type=INT32"`
+		}), "field [V]: INT32 does not accept bool"},
+		"int32_on_bool": {new(struct {
+			V int32 `parquet:"name=v, type=BOOLEAN"`
+		}), "field [V]: BOOLEAN does not accept int32"},
+		"string_on_bool": {new(struct {
+			V string `parquet:"name=v, type=BOOLEAN"`
+		}), "field [V]: BOOLEAN does not accept string"},
+		"string_on_int32": {new(struct {
+			V string `parquet:"name=v, type=INT32"`
+		}), "field [V]: INT32 does not accept string"},
+		"string_on_double": {new(struct {
+			V string `parquet:"name=v, type=DOUBLE"`
+		}), "field [V]: DOUBLE does not accept string"},
+		"int32_on_byte_array": {new(struct {
+			V int32 `parquet:"name=v, type=BYTE_ARRAY"`
+		}), "field [V]: BYTE_ARRAY does not accept int32"},
+		"int32_on_int96": {new(struct {
+			V int32 `parquet:"name=v, type=INT96"`
+		}), "field [V]: INT96 does not accept int32"},
+		"chan_on_int32": {new(struct {
+			V chan int `parquet:"name=v, type=INT32"`
+		}), "field [V]: INT32 does not accept chan int"},
+		"func_on_int32": {new(struct {
+			V func() `parquet:"name=v, type=INT32"`
+		}), "field [V]: INT32 does not accept func()"},
+		"complex_on_double": {new(struct {
+			V complex128 `parquet:"name=v, type=DOUBLE"`
+		}), "field [V]: DOUBLE does not accept complex128"},
+		"int_on_int32": {new(struct {
+			V int `parquet:"name=v, type=INT32"`
+		}), "unsupported int field"},
+		"variant_double_ptr_tagged_struct": {new(struct {
+			V **taggedStruct `parquet:"name=v, type=VARIANT"`
+		}), "parquet-tagged fields"},
+		"variant_double_ptr_int": {new(struct {
+			V **int `parquet:"name=v, type=VARIANT"`
+		}), "unsupported int field"},
+		"repeated_variant_int": {new(struct {
+			V []int `parquet:"name=v, type=VARIANT, repetitiontype=REPEATED"`
+		}), "unsupported int field"},
+		"repeated_variant_double_ptr_tagged_struct": {new(struct {
+			V []**taggedStruct `parquet:"name=v, type=VARIANT, repetitiontype=REPEATED"`
+		}), "parquet-tagged fields"},
+		"repeated_variant_bytes": {new(struct {
+			V []byte `parquet:"name=v, type=VARIANT, repetitiontype=REPEATED"`
+		}), "field [V]: []byte is one value, but a REPEATED field takes a slice of values"},
+	}
+	for name, tc := range rejected {
+		t.Run("reject/"+name, func(t *testing.T) {
+			_, err := NewSchemaHandlerFromStruct(tc.obj)
+			require.ErrorContains(t, err, tc.errMsg)
+		})
+	}
+}
+
 // repeatedSelfPointer is a REPEATED element type that unwrapping never gets past.
 type repeatedSelfPointer *repeatedSelfPointer
 

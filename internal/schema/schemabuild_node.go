@@ -35,11 +35,23 @@ func hasTaggedFields(t reflect.Type) bool {
 
 // Create schema handler from a object
 func createVariantSchema(item *Item, stack *[]*Item, schemaElements *[]*format.SchemaElement, infos *[]*Tag) error {
-	if err := ValidateIntegerKind(item.GoType.Kind()); err != nil {
+	// REPEATED VARIANT keeps the slice in item.GoType; unwrap its element and pointer chains
+	// (stopping on self-referential pointers, which VARIANT allows) so **int and **taggedStruct are checked.
+	t := item.GoType
+	if item.Info.RepetitionType == format.FieldRepetitionType_REPEATED && t.Kind() == reflect.Slice {
+		if t.Elem().Kind() == reflect.Uint8 {
+			return fmt.Errorf("field [%s]: []byte is one value, but a REPEATED field takes a slice of values", item.Info.InName)
+		}
+		t = t.Elem()
+	}
+	for seen := map[reflect.Type]bool{}; t.Kind() == reflect.Pointer && !seen[t]; t = t.Elem() {
+		seen[t] = true
+	}
+	if err := ValidateIntegerKind(t.Kind()); err != nil {
 		return err
 	}
-	if hasTaggedFields(item.GoType) {
-		return fmt.Errorf("VARIANT field %s cannot use struct %v with parquet-tagged fields; use any or parquet.Variant", item.Info.InName, item.GoType)
+	if hasTaggedFields(t) {
+		return fmt.Errorf("VARIANT field %s cannot use struct %v with parquet-tagged fields; use any or parquet.Variant", item.Info.InName, t)
 	}
 	// VARIANT is a GROUP with two required BYTE_ARRAY children: Metadata and Value
 	schema := format.NewSchemaElement()

@@ -3,7 +3,6 @@ package writer
 import (
 	"fmt"
 	"reflect"
-	"slices"
 
 	"github.com/parquet-tools/parquet/format"
 	"github.com/parquet-tools/parquet/internal/columnpath"
@@ -87,28 +86,14 @@ func (pw *ParquetWriter) validateValueEncodings() error {
 
 // validateOptionalFields rejects OPTIONAL struct fields that cannot hold a null.
 func validateOptionalFields(t reflect.Type, path []string) error {
-	// Room for typical nesting, so sibling fields reuse one array instead of each growing a copy.
-	return validateOptionalFieldsWithin(t, path, make([]reflect.Type, 0, 16))
-}
-
-func validateOptionalFieldsWithin(t reflect.Type, path []string, enclosing []reflect.Type) error {
 	// Marshal writes an OPTIONAL field as null only for a nil pointer, or a nil VARIANT interface,
 	// so any other field could never hold a null; readers need no check.
-	for {
-		// Unwrapping multiple pointers can revisit a type that schema building treated as a leaf.
-		if slices.Contains(enclosing, t) {
-			return nil
-		}
-		// The walk is depth first and each call reads only its own length, so siblings may share the array.
-		enclosing = append(enclosing, t)
-		if t.Kind() != reflect.Pointer {
-			break
-		}
+	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array, reflect.Map:
-		return validateOptionalFieldsWithin(t.Elem(), path, enclosing)
+		return validateOptionalFields(t.Elem(), path)
 	case reflect.Struct:
 	default:
 		return nil
@@ -130,7 +115,7 @@ func validateOptionalFieldsWithin(t reflect.Type, path []string, enclosing []ref
 		if tag.Type == "VARIANT" || tag.Value.Type == "VARIANT" {
 			continue
 		}
-		if err := validateOptionalFieldsWithin(f.Type, fieldPath, enclosing); err != nil {
+		if err := validateOptionalFields(f.Type, fieldPath); err != nil {
 			return err
 		}
 	}

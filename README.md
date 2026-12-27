@@ -302,6 +302,8 @@ Fields without a `parquet` tag are not written. A type that contains itself thro
 
 A `type=VARIANT` field takes `any`, `parquet.Variant`, or an untagged Go struct, and is written whole rather than expanded, so it may contain itself. A struct with `parquet`-tagged fields is refused on a `type=VARIANT` field; to set different codecs or encodings on `metadata` and `value`, use a JSON schema that declares the `logicaltype=VARIANT` group with explicit `metadata` and `value` child fields. A struct that refers to itself only through untagged fields, such as a `Parent *Node` without a tag, is also accepted.
 
+Leaf fields (after unwrapping any pointers) must match the physical type's family: `bool` for `BOOLEAN`, a fixed-width integer or float for `INT32`/`INT64`/`FLOAT`/`DOUBLE`, `[]byte` or `string` for `BYTE_ARRAY`/`FIXED_LEN_BYTE_ARRAY`/`INT96` (subject to the [string versus `[]byte`](#string-versus-byte) rules, including the `MAP`-key exception), or an interface type such as `any`. Schema construction rejects struct, map, array, non-byte slice, and cross-family primitive kinds (numeric widths and integer-versus-float conversions remain allowed in read schemas; integer-versus-float mismatches and out-of-range numeric widths fail on `Write`).
+
 A struct field is a group, and it keeps the `convertedtype` or `logicaltype` its tag names, as a JSON group does:
 
 - A struct can spell out a LIST or MAP level by level, such as a `convertedtype=MAP` struct holding a repeated `entries` struct. The writer gives the levels the spec's names and rejects levels that do not form the LIST or MAP, as [Logical Types](#logical-types) describes.
