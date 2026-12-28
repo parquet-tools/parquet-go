@@ -5,8 +5,8 @@ import (
 	"math"
 	"reflect"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/annotation"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/annotation"
 )
 
 // goInt is a Go integer: its value, held as signed or unsigned, and its kind.

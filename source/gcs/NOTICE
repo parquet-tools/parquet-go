@@ -1,4 +1,4 @@
-parquet (github.com/parquet-tools/parquet)
+parquet-go (github.com/parquet-tools/parquet-go)
 Copyright 2021-2026 Hang Xie
 
 This product includes and modifies software originally developed as

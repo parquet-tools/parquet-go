@@ -1,4 +1,4 @@
-module github.com/parquet-tools/parquet/source/s3
+module github.com/parquet-tools/parquet-go/source/s3
 
 go 1.25.0
 
@@ -38,4 +38,4 @@ require (
 	golang.org/x/sync v0.22.0 // indirect
 )
 
-require github.com/parquet-tools/parquet v0.9.0
+require github.com/parquet-tools/parquet-go v0.0.2

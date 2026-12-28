@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/parquet-tools/parquet/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 type readerAtContext interface {

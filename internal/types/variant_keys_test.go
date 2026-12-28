@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/internal/cycle"
+	"github.com/parquet-tools/parquet-go/internal/cycle"
 )
 
 func TestCollectKeys(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"math"
 	"reflect"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 func convertToBool(src any) (any, error) {

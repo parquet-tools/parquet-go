@@ -7,7 +7,7 @@ import (
 	"log"
 	"strconv"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 type TypeList struct {

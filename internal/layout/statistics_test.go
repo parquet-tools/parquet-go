@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
 )
 
 func TestTruncateBinaryBounds(t *testing.T) {

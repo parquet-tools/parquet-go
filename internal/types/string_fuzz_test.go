@@ -3,7 +3,7 @@ package types
 import (
 	"testing"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 func FuzzStrToParquetType(f *testing.F) {

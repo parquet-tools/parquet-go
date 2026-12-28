@@ -47,10 +47,10 @@ jobs:
         run: |
           mkdir -p build
           curl --fail --silent --location \
-            https://parquet-tools.github.io/parquet/coverage.csv \
+            https://parquet-tools.github.io/parquet-go/coverage.csv \
             --output build/coverage.csv \
           || curl --fail --silent --location \
-            https://raw.githubusercontent.com/wiki/parquet-tools/parquet/coverage.csv \
+            https://raw.githubusercontent.com/wiki/parquet-tools/parquet-go/coverage.csv \
             --output build/coverage.csv \
           || true
 

@@ -47,7 +47,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-REPO = "parquet-tools/parquet"
+REPO = "parquet-tools/parquet-go"
 
 # ---------------------------------------------------------------------------
 # Coverage collection

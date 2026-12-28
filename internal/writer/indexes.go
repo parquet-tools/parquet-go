@@ -3,10 +3,10 @@ package writer
 import (
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
-	"github.com/parquet-tools/parquet/internal/encoding"
-	"github.com/parquet-tools/parquet/internal/layout"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/encoding"
+	"github.com/parquet-tools/parquet-go/internal/layout"
 )
 
 type pageStats struct {

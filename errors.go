@@ -1,7 +1,7 @@
 package parquet
 
 import (
-	"github.com/parquet-tools/parquet/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 // Stable sentinel errors returned by parquet operations for matching with errors.Is.

@@ -1,9 +1,9 @@
-module github.com/parquet-tools/parquet/source/http
+module github.com/parquet-tools/parquet-go/source/http
 
 go 1.25.0
 
 require (
-	github.com/parquet-tools/parquet v0.9.0
+	github.com/parquet-tools/parquet-go v0.0.2
 	github.com/stretchr/testify v1.12.1
 )
 

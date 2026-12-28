@@ -3,7 +3,7 @@ package schema
 import (
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // indexLeaves records the leaf columns in schema order and each element's maximum levels; it needs parents.

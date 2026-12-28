@@ -1,6 +1,6 @@
 # Engineering Skills & Workflow Standards (parquet)
 
-This document defines expectations for contributors to the `github.com/parquet-tools/parquet` library project.
+This document defines expectations for contributors to the `github.com/parquet-tools/parquet-go` library project.
 
 ---
 
@@ -65,7 +65,7 @@ When asked to “check how other libraries deal with it”, use the readers, wri
 - Examples in `example/` should be buildable (tagged with `//go:build example`) and demonstrate real use cases.
 - Documentation (`README.md`, `source/README.md`) must reflect all behavioral changes.
 - The public API is the root `parquet` package and `format`; everything under `internal/` reaches users only through aliases in the root package. Documentation and examples must use public names, such as `parquet.WithPageSize` and `format.SchemaElement`, never internal package names such as `writer.`, `types.` or `marshal.`.
-- Describe current behavior. Do not carry release history from the predecessor parquet-go ("Up to v3.x ..."); keep only notes that files it wrote are still read.
+- Describe current behavior. Do not carry release history from the predecessor hangxie/parquet-go ("Up to v3.x ..."); keep only notes that files it wrote are still read.
 - Markdown prose must not use hard line breaks: keep each paragraph and list item on a single source line and let renderers wrap. Code blocks and tables are exempt. Markdown files must not contain tabs; indent Go code inside code blocks with four spaces.
 - Compatibility notes should reflect supported platforms and Parquet format versions.
 
@@ -73,7 +73,7 @@ When asked to “check how other libraries deal with it”, use the readers, wri
 
 ## Modules and Releases
 
-- The root module `github.com/parquet-tools/parquet` and seven adapter sub-modules under `source/{azblob,gcs,gocloud,hdfs,http,s3,swift}` are published. Each sub-module has its own `go.mod`, requires a published root version, and carries a copy of `NOTICE`, which `make lint` checks.
+- The root module `github.com/parquet-tools/parquet-go` and seven adapter sub-modules under `source/{azblob,gcs,gocloud,hdfs,http,s3,swift}` are published. Each sub-module has its own `go.mod`, requires a published root version, and carries a copy of `NOTICE`, which `make lint` checks.
 - `example/` is a separate module that is never tagged, so the cloud SDKs the examples need stay out of the root `go.mod`. Its `go.mod` requires the latest release tags of the root and every adapter.
 - `make work` generates the gitignored `go.work` that connects all modules for local development. Never commit `go.work` or `replace` directives.
 - `make standalone-test` tests the root and every adapter with `GOWORK=off` against the versions their `go.mod` files require. A change an adapter needs from the root cannot pass until the root is released, so stage it: land the root change, release, then update the adapter in a follow-up PR. Do not plan on bypassing the required check.

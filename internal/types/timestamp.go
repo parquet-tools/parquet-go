@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // timestampTime preserves the wall-clock fields of an unadjusted timestamp in UTC.

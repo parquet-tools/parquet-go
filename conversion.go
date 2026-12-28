@@ -5,8 +5,8 @@ import (
 	"math/big"
 	"reflect"
 
-	"github.com/parquet-tools/parquet/format"
-	itypes "github.com/parquet-tools/parquet/internal/types"
+	"github.com/parquet-tools/parquet-go/format"
+	itypes "github.com/parquet-tools/parquet-go/internal/types"
 )
 
 // ParquetTypeToGoReflectType returns the Go representation of a physical type.

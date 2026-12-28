@@ -8,7 +8,7 @@ import (
 
 	"github.com/klauspost/compress/snappy"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 func init() {

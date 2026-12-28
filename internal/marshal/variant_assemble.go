@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"fmt"
 
-	"github.com/parquet-tools/parquet/internal/layout"
-	"github.com/parquet-tools/parquet/internal/schema"
-	"github.com/parquet-tools/parquet/internal/types"
+	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/types"
 )
 
 func (a *variantAssembler) cursorAt(depth int) *cursorFrame {

@@ -8,13 +8,13 @@ import (
 	"math"
 	"testing"
 
-	"github.com/parquet-tools/parquet/internal/types"
+	"github.com/parquet-tools/parquet-go/internal/types"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
-	"github.com/parquet-tools/parquet/internal/encryption"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/encryption"
 )
 
 func TestReadColumnAndOffsetIndex(t *testing.T) {

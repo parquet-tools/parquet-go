@@ -8,11 +8,11 @@ import (
 
 	"github.com/apache/thrift/lib/go/thrift"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
-	"github.com/parquet-tools/parquet/internal/compress"
-	"github.com/parquet-tools/parquet/internal/perr"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/compress"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // PageReadOptions controls optional behavior when reading pages.

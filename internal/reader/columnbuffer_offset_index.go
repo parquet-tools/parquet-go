@@ -6,8 +6,8 @@ import (
 
 	"github.com/apache/thrift/lib/go/thrift"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/layout"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/layout"
 )
 
 // Offset-index skips trust FirstRowIndex, as other readers do: checking it means reading the skipped

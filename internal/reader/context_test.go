@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/internal/writer"
+	"github.com/parquet-tools/parquet-go/internal/writer"
 )
 
 type contextTrackingReader struct {

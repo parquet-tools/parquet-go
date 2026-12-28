@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 
-	ireader "github.com/parquet-tools/parquet/internal/reader"
+	ireader "github.com/parquet-tools/parquet-go/internal/reader"
 )
 
 var _ io.Closer = (*ColumnReader)(nil)

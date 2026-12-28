@@ -5,7 +5,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/parquet-tools/parquet/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 )
 
 // EncryptionAlgorithm selects the Parquet modular encryption algorithm.

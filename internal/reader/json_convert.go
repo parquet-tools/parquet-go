@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/parquet-tools/parquet/internal/schema"
-	"github.com/parquet-tools/parquet/internal/types"
+	"github.com/parquet-tools/parquet-go/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/types"
 )
 
 // jsonConverter holds configuration and caches for JSON conversion operations

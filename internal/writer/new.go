@@ -10,12 +10,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
-	"github.com/parquet-tools/parquet/internal/compress"
-	"github.com/parquet-tools/parquet/internal/marshal"
-	"github.com/parquet-tools/parquet/internal/perr"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/compress"
+	"github.com/parquet-tools/parquet-go/internal/marshal"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // columnCompressorKey uniquely identifies a (codec, level) combination for sharing compressor instances.
@@ -58,7 +58,7 @@ func (pw *ParquetWriter) initBase(ctx context.Context, w io.Writer, opts ...Writ
 	pw.columnIndexes = make([]*format.ColumnIndex, 0)
 	pw.offsetIndexes = make([]*format.OffsetIndex, 0)
 	// Some readers ignore statistics when created_by is missing or empty (PARQUET-251).
-	pw.createdBy = "github.com/parquet-tools/parquet"
+	pw.createdBy = "github.com/parquet-tools/parquet-go"
 	// stopped starts true so that a partially-constructed writer (e.g. after
 	// schema failure) rejects Write calls rather than panicking.
 	pw.stopped = true

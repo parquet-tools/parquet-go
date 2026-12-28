@@ -6,7 +6,7 @@ import (
 	"math"
 	"reflect"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // ShreddedPrimitive turns the values of one typed_value column into the VARIANT primitive the shredding spec gives its type.

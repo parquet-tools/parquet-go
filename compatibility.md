@@ -1,6 +1,6 @@
 # Library Compatibility
 
-This document compares how other Parquet libraries across Go, C++, Rust, Java, Python, and JavaScript interoperate with `github.com/parquet-tools/parquet`. For Go-to-Parquet type mappings within this library, see [type-mapping.md](type-mapping.md). For CLI and command-line utility compatibility, see [parquet-tools compatibility](https://github.com/hangxie/parquet-tools/blob/main/compatibility.md).
+This document compares how other Parquet libraries across Go, C++, Rust, Java, Python, and JavaScript interoperate with `github.com/parquet-tools/parquet-go`. For Go-to-Parquet type mappings within this library, see [type-mapping.md](type-mapping.md). For CLI and command-line utility compatibility, see [parquet-tools compatibility](https://github.com/hangxie/parquet-tools/blob/main/compatibility.md).
 
 ## Contents
 
@@ -17,7 +17,7 @@ Files written by `parquet` (covering nullability, nested `LIST`/`MAP`, `MAP` wit
 
 | Library | Language / Engine | Version | Entry points |
 | --- | --- | --- | --- |
-| `github.com/parquet-tools/parquet` | Go | `ac9d6136` | `parquet.CreateFile`, `parquet.OpenFile[any]`, `parquet.OpenFile[T]`, `parquet.ConvertToJSONFriendly` |
+| `github.com/parquet-tools/parquet-go` | Go | `ac9d6136` | `parquet.CreateFile`, `parquet.OpenFile[any]`, `parquet.OpenFile[T]`, `parquet.ConvertToJSONFriendly` |
 | Apache `arrow-go` | Go | `v18.9.0` | `pqarrow.NewFileReader`, `ReadTable` |
 | `github.com/parquet-go/parquet-go` | Go | `v0.34.1` | `parquet.NewGenericReader[any]` |
 | PyArrow (Apache Arrow C++) | C++ / Python | `27.0.0` | `pyarrow.parquet.read_table`, `pyarrow.parquet.write_table` |

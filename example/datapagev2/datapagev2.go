@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 // User represents a simple struct to demonstrate data page V2 writing

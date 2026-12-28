@@ -6,8 +6,8 @@ import (
 	"io"
 	"slices"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/encoding"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/encoding"
 )
 
 // DefaultMaxDecodedBatchBytes bounds byte-array output returned per batch, not peak memory; DELTA_BYTE_ARRAY prefixes can outgrow the page.

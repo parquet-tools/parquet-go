@@ -1,11 +1,11 @@
 package parquet
 
 import (
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/perr"
-	ireader "github.com/parquet-tools/parquet/internal/reader"
-	itypes "github.com/parquet-tools/parquet/internal/types"
-	iwriter "github.com/parquet-tools/parquet/internal/writer"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	ireader "github.com/parquet-tools/parquet-go/internal/reader"
+	itypes "github.com/parquet-tools/parquet-go/internal/types"
+	iwriter "github.com/parquet-tools/parquet-go/internal/writer"
 )
 
 const defaultBatchSize = 256

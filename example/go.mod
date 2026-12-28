@@ -1,4 +1,4 @@
-module github.com/parquet-tools/parquet/example
+module github.com/parquet-tools/parquet-go/example
 
 go 1.25.0
 
@@ -108,12 +108,12 @@ require (
 )
 
 require (
-	github.com/parquet-tools/parquet v0.9.0
-	github.com/parquet-tools/parquet/source/azblob v0.9.0
-	github.com/parquet-tools/parquet/source/gcs v0.9.0
-	github.com/parquet-tools/parquet/source/gocloud v0.9.0
-	github.com/parquet-tools/parquet/source/hdfs v0.9.0
-	github.com/parquet-tools/parquet/source/http v0.9.0
-	github.com/parquet-tools/parquet/source/s3 v0.9.0
-	github.com/parquet-tools/parquet/source/swift v0.9.0
+	github.com/parquet-tools/parquet-go v0.0.2
+	github.com/parquet-tools/parquet-go/source/azblob v0.0.2
+	github.com/parquet-tools/parquet-go/source/gcs v0.0.2
+	github.com/parquet-tools/parquet-go/source/gocloud v0.0.2
+	github.com/parquet-tools/parquet-go/source/hdfs v0.0.2
+	github.com/parquet-tools/parquet-go/source/http v0.0.2
+	github.com/parquet-tools/parquet-go/source/s3 v0.0.2
+	github.com/parquet-tools/parquet-go/source/swift v0.0.2
 )

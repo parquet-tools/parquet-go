@@ -5,7 +5,7 @@ import (
 	"math"
 	"reflect"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // ConvertValue renders a value by its schema element, with the write path's options. Its errors

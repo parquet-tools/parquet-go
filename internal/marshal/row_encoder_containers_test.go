@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 func TestRowEncoderMissingStructFieldsAndCyclicSlice(t *testing.T) {

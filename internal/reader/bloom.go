@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/bloomfilter"
-	"github.com/parquet-tools/parquet/internal/pio"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/bloomfilter"
+	"github.com/parquet-tools/parquet-go/internal/pio"
 )
 
 // BloomFilterCheck checks if a value might exist in the leaf column at index of the given row group using ctx.

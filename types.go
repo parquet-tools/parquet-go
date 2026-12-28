@@ -3,9 +3,9 @@ package parquet
 import (
 	"time"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/schema"
-	itypes "github.com/parquet-tools/parquet/internal/types"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/schema"
+	itypes "github.com/parquet-tools/parquet-go/internal/types"
 )
 
 // Variant represents a Parquet VARIANT binary value with its metadata and payload bytes.

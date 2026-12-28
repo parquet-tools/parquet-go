@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 var testRowCSVMetadata = []string{"name=id, type=INT64", "name=name, type=BYTE_ARRAY, convertedtype=UTF8"}

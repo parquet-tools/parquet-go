@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/parquet-tools/parquet/internal/columnpath"
-	"github.com/parquet-tools/parquet/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 // sharedName marks a file name that several siblings carry.

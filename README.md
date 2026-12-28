@@ -1,11 +1,11 @@
-# parquet
+# parquet-go
 
-[![](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/parquet-tools/parquet/blob/main/LICENSE)
-[![](https://img.shields.io/github/v/tag/parquet-tools/parquet.svg?color=brightgreen&label=version&sort=semver)](https://github.com/parquet-tools/parquet/releases)
-[![[parquet]](https://github.com/parquet-tools/parquet/actions/workflows/build.yml/badge.svg)](https://github.com/parquet-tools/parquet/actions/workflows/build.yml)
-[![](https://parquet-tools.github.io/parquet/coverage.svg)](https://parquet-tools.github.io/parquet/coverage-history.html)
+[![](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/parquet-tools/parquet-go/blob/main/LICENSE)
+[![](https://img.shields.io/github/v/tag/parquet-tools/parquet-go.svg?color=brightgreen&label=version&sort=semver)](https://github.com/parquet-tools/parquet-go/releases)
+[![[parquet-go]](https://github.com/parquet-tools/parquet-go/actions/workflows/build.yml/badge.svg)](https://github.com/parquet-tools/parquet-go/actions/workflows/build.yml)
+[![](https://parquet-tools.github.io/parquet-go/coverage.svg)](https://parquet-tools.github.io/parquet-go/coverage-history.html)
 
-parquet is a pure-Go library for reading and writing Apache Parquet files. It grew out of Xitong Zhang's [xitongsys/parquet-go](https://github.com/xitongsys/parquet-go); see [Acknowledgements](#acknowledgements).
+parquet-go is a pure-Go library for reading and writing Apache Parquet files. It grew out of Xitong Zhang's [xitongsys/parquet-go](https://github.com/xitongsys/parquet-go); see [Acknowledgements](#acknowledgements).
 
 ## Highlights
 
@@ -56,14 +56,14 @@ parquet is a pure-Go library for reading and writing Apache Parquet files. It gr
 ## Installation
 
 ```sh
-go get github.com/parquet-tools/parquet
+go get github.com/parquet-tools/parquet-go
 ```
 
-parquet builds with the latest Go toolchain and is guaranteed to stay compatible two releases back, so `go.mod` never requires anything newer than the current Go release minus two. CI enforces that floor and runs the test suite against it and the two releases above it. See [go.mod](go.mod) for the exact minimum, currently Go 1.25.
+parquet-go builds with the latest Go toolchain and is guaranteed to stay compatible two releases back, so `go.mod` never requires anything newer than the current Go release minus two. CI enforces that floor and runs the test suite against it and the two releases above it. See [go.mod](go.mod) for the exact minimum, currently Go 1.25.
 
 ## Package Layout
 
-The core API lives in a single root package, `github.com/parquet-tools/parquet`, exposing `Reader[T]`, `ColumnReader`, `Writer[T]`, `CSVWriter`, `JSONWriter`, functional options, schema helpers, and logical type helpers. Generated Apache Parquet Thrift definitions live in `github.com/parquet-tools/parquet/format`, and storage adapters live in separate Go sub-modules under `source/{azblob,gcs,gocloud,hdfs,http,s3,swift}`.
+The core API lives in a single root package, `github.com/parquet-tools/parquet-go` (package name `parquet`), exposing `Reader[T]`, `ColumnReader`, `Writer[T]`, `CSVWriter`, `JSONWriter`, functional options, schema helpers, and logical type helpers. Generated Apache Parquet Thrift definitions live in `github.com/parquet-tools/parquet-go/format`, and storage adapters live in separate Go sub-modules under `source/{azblob,gcs,gocloud,hdfs,http,s3,swift}`.
 
 ### Integer Widths
 
@@ -80,7 +80,7 @@ import (
     "context"
     "log"
 
-    "github.com/parquet-tools/parquet"
+    "github.com/parquet-tools/parquet-go"
 )
 
 type Student struct {
@@ -133,7 +133,7 @@ import (
     "context"
     "log"
 
-    "github.com/parquet-tools/parquet"
+    "github.com/parquet-tools/parquet-go"
 )
 
 type Student struct {
@@ -238,7 +238,7 @@ A row group's column chunks follow the file schema's leaves in order, as the for
 
 Reader footers expose schema and column paths as stored in the Parquet file.
 
-The Parquet footer’s `created_by` field defaults to `github.com/parquet-tools/parquet`. To record your application’s name, version, and build hash, pass `parquet.WithCreatedBy` to the typed, CSV, or JSON writer constructor. The value must be a nonblank UTF-8 string.
+The Parquet footer’s `created_by` field defaults to `github.com/parquet-tools/parquet-go`. To record your application’s name, version, and build hash, pass `parquet.WithCreatedBy` to the typed, CSV, or JSON writer constructor. The value must be a nonblank UTF-8 string.
 
 ```go
 writer, err := parquet.NewWriter[Student](ctx, fw,
@@ -1610,7 +1610,7 @@ brew install python3 && pip3 install matplotlib
 python3 -m venv .venv && .venv/bin/pip install matplotlib && export PYTHON=$PWD/.venv/bin/python
 ```
 
-The `github-pages` workflow runs the same target weekly and publishes the result to <https://parquet-tools.github.io/parquet/>. It seeds `build/coverage.csv` from the previously published copy so history accumulates across runs rather than living in the repository, falling back to [`coverage.csv` in the wiki](https://raw.githubusercontent.com/wiki/parquet-tools/parquet/coverage.csv) when nothing has been published yet. That wiki copy holds the history collected before the first deploy; once Pages has a copy it always wins, leaving the wiki file as a static backup.
+The `github-pages` workflow runs the same target weekly and publishes the result to <https://parquet-tools.github.io/parquet-go/>. It seeds `build/coverage.csv` from the previously published copy so history accumulates across runs rather than living in the repository, falling back to [`coverage.csv` in the wiki](https://raw.githubusercontent.com/wiki/parquet-tools/parquet-go/coverage.csv) when nothing has been published yet. That wiki copy holds the history collected before the first deploy; once Pages has a copy it always wins, leaving the wiki file as a static backup.
 
 ## Documentation
 

@@ -7,9 +7,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/compress"
-	"github.com/parquet-tools/parquet/internal/encryption"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/compress"
+	"github.com/parquet-tools/parquet-go/internal/encryption"
 )
 
 func TestNewDataPage(t *testing.T) {

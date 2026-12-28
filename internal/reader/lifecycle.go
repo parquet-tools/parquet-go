@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/parquet-tools/parquet/internal/perr"
-	"github.com/parquet-tools/parquet/internal/pio"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/pio"
 )
 
 // GetNumRows returns the number of rows declared by the file footer.

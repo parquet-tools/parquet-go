@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/perr"
-	ireader "github.com/parquet-tools/parquet/internal/reader"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	ireader "github.com/parquet-tools/parquet-go/internal/reader"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // errReaderClosed reports a read, skip, reset, or schema change on a closed reader.

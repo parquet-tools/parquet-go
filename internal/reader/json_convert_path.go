@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // structFields returns how each exported field of valType, a struct at node, renders, computing it once per call.

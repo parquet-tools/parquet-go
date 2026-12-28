@@ -9,7 +9,7 @@ import (
 	"log"
 	"slices"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 type Student struct {

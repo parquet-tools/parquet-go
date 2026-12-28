@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 func JSONTypeToParquetType(val reflect.Value, pT *format.Type, cT *format.ConvertedType, length, scale int) (any, error) {

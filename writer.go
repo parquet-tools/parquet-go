@@ -8,12 +8,12 @@ import (
 	"os"
 	"reflect"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
-	"github.com/parquet-tools/parquet/internal/perr"
-	"github.com/parquet-tools/parquet/internal/pio"
-	"github.com/parquet-tools/parquet/internal/schema"
-	iwriter "github.com/parquet-tools/parquet/internal/writer"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/pio"
+	"github.com/parquet-tools/parquet-go/internal/schema"
+	iwriter "github.com/parquet-tools/parquet-go/internal/writer"
 )
 
 const (

@@ -1,6 +1,6 @@
 package common
 
-import "github.com/parquet-tools/parquet/format"
+import "github.com/parquet-tools/parquet-go/format"
 
 // IsSignedSortOrder reports whether a column sorts SIGNED, as parquet-mr and Arrow classify it,
 // which gates the deprecated Statistics.Min/Max (PARQUET-251).

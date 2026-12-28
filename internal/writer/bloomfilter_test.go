@@ -9,12 +9,12 @@ import (
 	"github.com/apache/thrift/lib/go/thrift"
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/bloomfilter"
-	"github.com/parquet-tools/parquet/internal/layout"
-	"github.com/parquet-tools/parquet/internal/pio"
-	"github.com/parquet-tools/parquet/internal/reader"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/bloomfilter"
+	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/pio"
+	"github.com/parquet-tools/parquet-go/internal/reader"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // bloomSchema returns a schema of one INT64 column, col, whose bloom filter is enabled or not.

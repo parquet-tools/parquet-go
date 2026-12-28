@@ -6,8 +6,8 @@ import (
 	"context"
 	"log"
 
-	"github.com/parquet-tools/parquet"
-	sourcehttp "github.com/parquet-tools/parquet/source/http"
+	"github.com/parquet-tools/parquet-go"
+	sourcehttp "github.com/parquet-tools/parquet-go/source/http"
 )
 
 const fileURL = "https://raw.githubusercontent.com/apache/parquet-testing/master/data/encrypt_columns_plaintext_footer.parquet.encrypted"

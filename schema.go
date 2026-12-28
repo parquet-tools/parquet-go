@@ -1,8 +1,8 @@
 package parquet
 
 import (
-	"github.com/parquet-tools/parquet/internal/columnpath"
-	ischema "github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
+	ischema "github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // ColumnPath names a column by its file field names below the schema root, such as ColumnPath{"address", "city"}.

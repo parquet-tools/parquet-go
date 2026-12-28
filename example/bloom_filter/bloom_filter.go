@@ -9,7 +9,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 // Student represents our data model with parquet tags.

@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // columnName keeps the characters a Go field name takes, so the fuzzer explores how names relate,
