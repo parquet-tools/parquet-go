@@ -877,3 +877,130 @@ func TestNamedBinaryAndByteList(t *testing.T) {
 	require.Equal(t, int64(len(want)), n)
 	require.Equal(t, want, got)
 }
+
+func TestTypeMappingCrossLibraryFixtures(t *testing.T) {
+	ctx := t.Context()
+	// Spot-check representative rows from pinned apache/parquet-testing and parquet-tools fixtures.
+	cases := map[string]struct {
+		file     string
+		wantRows int64
+		checks   map[int]string
+	}{
+		"nullable_impala": {
+			file:     "nullable.impala.parquet",
+			wantRows: 7,
+			checks: map[int]string{
+				0: `{"id":1,"int_Map_Array":[{"k1":1}],"int_array":[1,2,3],"int_array_Array":[[1,2],[3,4]],"int_map":{"k1":1,"k2":100},"nested_struct":{"A":1,"C":{"d":[[{"E":10,"F":"aaa"},{"E":-10,"F":"bbb"}],[{"E":11,"F":"c"}]]},"b":[1],"g":{"foo":{"H":{"i":[1.1]}}}}}`,
+				2: `{"id":3,"int_Map_Array":[null,null],"int_array":[],"int_array_Array":[null],"int_map":{},"nested_struct":{"A":null,"C":{"d":[]},"b":null,"g":{}}}`,
+				5: `{"id":6,"int_Map_Array":null,"int_array":null,"int_array_Array":null,"int_map":null,"nested_struct":null}`,
+			},
+		},
+		"nested_lists": {
+			file:     "nested_lists.snappy.parquet",
+			wantRows: 3,
+			checks: map[int]string{
+				0: `{"a":[[["a","b"],["c"]],[null,["d"]]],"b":1}`,
+				2: `{"a":[[["a","b"],["c","d"],["e"]],[null,["f"]]],"b":1}`,
+			},
+		},
+		"nested_maps": {
+			file:     "nested_maps.snappy.parquet",
+			wantRows: 6,
+			checks: map[int]string{
+				0: `{"a":{"a":{"1":true,"2":false}},"b":1,"c":1}`,
+				2: `{"a":{"c":null},"b":1,"c":1}`,
+				3: `{"a":{"d":{}},"b":1,"c":1}`,
+			},
+		},
+		"map_no_value": {
+			file:     "map_no_value.parquet",
+			wantRows: 3,
+			checks: map[int]string{
+				0: `{"my_list":[1,2,3],"my_map":{"1":null,"2":null,"3":null},"my_map_no_v":[1,2,3]}`,
+				2: `{"my_list":[7,8,9],"my_map":{"7":null,"8":null,"9":null},"my_map_no_v":[7,8,9]}`,
+			},
+		},
+		"int32_decimal": {
+			file:     "int32_decimal.parquet",
+			wantRows: 24,
+			checks:   map[int]string{0: `{"value":1.00}`, 23: `{"value":24.00}`},
+		},
+		"int64_decimal": {
+			file:     "int64_decimal.parquet",
+			wantRows: 24,
+			checks:   map[int]string{0: `{"value":1.00}`, 23: `{"value":24.00}`},
+		},
+		"fixed_length_decimal": {
+			file:     "fixed_length_decimal.parquet",
+			wantRows: 24,
+			checks:   map[int]string{0: `{"value":1.00}`, 23: `{"value":24.00}`},
+		},
+		"byte_array_decimal": {
+			file:     "byte_array_decimal.parquet",
+			wantRows: 24,
+			checks:   map[int]string{0: `{"value":1.00}`, 23: `{"value":24.00}`},
+		},
+		"int96_from_spark": {
+			file:     "int96_from_spark.parquet",
+			wantRows: 6,
+			checks: map[int]string{
+				0: `{"a":"2024-01-01T20:34:56.123456000Z"}`,
+				2: `{"a":"9999-12-31T03:00:00.000000000Z"}`,
+				4: `{"a":null}`,
+				5: `{"a":"-294554-12-13T14:58:10.448384000Z"}`,
+			},
+		},
+		"binary": {
+			file:     "binary.parquet",
+			wantRows: 12,
+			checks:   map[int]string{0: `{"foo":"AA=="}`, 11: `{"foo":"Cw=="}`},
+		},
+		"json": {
+			file:     "json.parquet",
+			wantRows: 4,
+			checks: map[int]string{
+				0: `{"json_field":"{\"a\":1}"}`,
+				2: `{"json_field":"[1,null,3]"}`,
+				3: `{"json_field":null}`,
+			},
+		},
+		"bson": {
+			file:     "bson.parquet",
+			wantRows: 3,
+			checks: map[int]string{
+				0: `{"bson_field":"{\"a\":{\"$numberInt\":\"1\"}}"}`,
+				2: `{"bson_field":null}`,
+			},
+		},
+		"all_types": {
+			file:     "all-types.parquet",
+			wantRows: 5,
+			checks: map[int]string{
+				1: `{"Bool":false,"Bson":"{\"1\":{\"$numberInt\":\"1\"}}","Bson2":"{\"1\":{\"$numberInt\":\"1\"}}","ByteArray":"Qnl0ZUFycmF5LTE=","Date":"1967-04-07","Date2":"1972-09-27","Decimal1":0.01,"Decimal2":0.01,"Decimal3":0.00,"Decimal4":0.00,"DecimalPointer":0.00,"Double":0.5,"Enum":"Enum-1","FixedLenByteArray":"Rml4ZWQtMDAwMQ==","Float":0.5,"Float16Val":0.5,"Int32":1,"Int64":1,"Int96":"2022-01-01T01:01:01.001001000Z","Int_16":1,"Int_32":1,"Int_64":1,"Int_8":1,"Interval":"1 mon 1 day 0.001 sec","Json":"{\"1\":1}","Json2":"{\"1\":1}","List":["Composite-0"],"Map":{"Composite-0":0},"NestedList":[{"List":[],"Map":{}}],"NestedMap":{"Composite-0":{"List":[],"Map":{}}},"Repeated":[0],"TimeMicros":"00:00:01.000001","TimeMicros2":"00:00:01.000001","TimeMillis":"00:00:01.001","TimeMillis2":"00:00:01.001","TimeNanos2":"00:00:01.000000001","TimestampMicros":"2022-01-01T00:00:00.000001","TimestampMicros2":"2022-01-01T00:00:00.000001","TimestampMillis":"2022-01-01T00:00:00.001","TimestampMillis2":"2022-01-01T00:00:00.001Z","TimestampNanos2":"2022-01-01T00:00:00.000000001","Uint_16":1,"Uint_32":1,"Uint_64":1,"Uint_8":1,"Utf8":"UTF8-1","Utf8_2":"UTF8_2-1","Uuid":"01010101-0101-0101-0101-010101010101","Variant":{"1":1},"decimal5":0.01}`,
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join("build", "testdata", tc.file)
+			r, err := parquet.OpenFile[any](ctx, path)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, r.Close()) }()
+			require.Equal(t, tc.wantRows, r.NumRows())
+
+			rows := make([]any, tc.wantRows)
+			n, err := r.Read(ctx, rows)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantRows, n)
+
+			for idx, wantJSON := range tc.checks {
+				converted, err := parquet.ConvertToJSONFriendly(rows[idx], r.Schema())
+				require.NoError(t, err)
+				gotJSON, err := json.Marshal(converted)
+				require.NoError(t, err)
+				require.JSONEq(t, wantJSON, string(gotJSON))
+			}
+		})
+	}
+}

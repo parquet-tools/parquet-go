@@ -376,6 +376,8 @@ Readers check footer tree completeness even when a struct, JSON schema, or schem
 
 ## Type System
 
+See [type-mapping.md](type-mapping.md) for the consolidated Go-to-Parquet mapping matrix (nullability, nested LIST/MAP, decimals, timestamps, unsigned integers, binary/text, and VARIANT) and [compatibility.md](compatibility.md) for interoperability with other Parquet libraries.
+
 ### Primitive Types
 
 | Primitive Type | Inferred Go type |
@@ -795,7 +797,7 @@ A `TIMESTAMP` annotation that names no unit, including one whose unit field is s
 
 ### INT96 Values
 
-An `INT96` column stores a nanosecond within the day followed by a Julian day, spanning 4713 BC to year 5874898. Both halves are carried whole: JSON output renders the value as an ISO 8601 timestamp with all nine fractional digits, and `JSONWriter`, `CSVWriter`, and `parquet.ParseINT96String` read that form back, including years that are negative or wider than four digits. A year has at least four digits after an optional minus sign, so `0999`, `-0123`, and `10000` are accepted while `999` and `-123` are not.
+An `INT96` column stores a nanosecond within the day followed by a signed 32-bit Julian day, spanning year -5884323 to 5874898. Both halves are carried whole: JSON output renders the value as an ISO 8601 timestamp with all nine fractional digits, and `JSONWriter`, `CSVWriter`, and `parquet.ParseINT96String` read that form back, including years that are negative or wider than four digits. A year has at least four digits after an optional minus sign, so `0999`, `-0123`, and `10000` are accepted while `999` and `-123` are not.
 
 A timestamp the column cannot hold fails the write rather than being stored as a different one: a day past either end of the range gives an `outside the range an INT96 can hold` error, and a day that does not exist in the year supplied, such as `10001-02-29`, gives an `out of range for February` error. Input that is neither a timestamp nor a bare integer fails with a `parse INT96 timestamp` error. The legacy bare-integer form writes the value as a little-endian 96-bit two's-complement integer, so it must lie in [-2^95, 2^95-1]; anything outside fails with an `outside the signed 96-bit range` error, including the values from 2^95 to 2^96-1 that earlier releases accepted and stored as negative numbers.
 
@@ -807,7 +809,7 @@ A timestamp the column cannot hold fails the write rather than being stored as a
 | `OPTIONAL` | `V1 *int32` with tag `parquet:"name=v1, type=INT32"` | Use a pointer for optional fields |
 | `REPEATED` | `V1 []int32` with tag `parquet:"name=v1, type=INT32, repetitiontype=REPEATED"` | Use a slice with `repetitiontype=REPEATED` |
 
-An `OPTIONAL` field (including a `LIST` element or `MAP` value) must be a pointer, including `[]byte`, LIST, MAP, and struct fields; that is the only way the writer can tell a present value from a null. The one exception is a `VARIANT` column, which may also be an interface such as `any`. A writer created from a Go struct rejects any other `OPTIONAL` field, `LIST` element, or `MAP` value. A pointer field, `LIST` element, or `MAP` value in a tagged struct defaults to `OPTIONAL`, and an explicit contradictory repetition tag (`REQUIRED` on a pointer, `REPEATED` on a `LIST` element or `MAP` value, or non-`REQUIRED` on a `MAP` key) is rejected when building the schema. A writer created from a JSON schema, a `*parquet.SchemaHandler`, or a `[]*format.SchemaElement` has no Go type to check, so it writes a non-pointer field as present, never as a null. Readers still accept non-pointer `OPTIONAL` fields, `LIST` elements, and `MAP` values and read a null as the zero value.
+An `OPTIONAL` field (including a `LIST` element or `MAP` value) must be a pointer, including `[]byte`, LIST, MAP, and struct fields; that is the only way the writer can tell a present value from a null. The one exception is a `VARIANT` column, which may also be an interface such as `any`. A writer created from a Go struct rejects any other `OPTIONAL` field, `LIST` element, or `MAP` value. A pointer field, pointer `LIST` element, or pointer `MAP` value in a tagged struct defaults to `OPTIONAL`, and an explicit contradictory repetition tag (`REQUIRED` on a pointer, `REPEATED` on a `LIST` element or `MAP` value, or non-`REQUIRED` on a `MAP` key) is rejected when building the schema. A writer created from a JSON schema, a `*parquet.SchemaHandler`, or a `[]*format.SchemaElement` has no Go type to check, so it writes a non-pointer field as present, never as a null. Readers still accept non-pointer `OPTIONAL` fields, `LIST` elements, and `MAP` values and read a null as the zero value.
 
 A `REPEATED` field is a slice holding one level of elements, and neither the field nor an element can be null:
 
@@ -1612,6 +1614,8 @@ The `github-pages` workflow runs the same target weekly and publishes the result
 
 ## Documentation
 
+- [type-mapping.md](type-mapping.md): Go-to-Parquet type mapping matrix and lossy round-trip boundaries.
+- [compatibility.md](compatibility.md): interoperability with other Parquet libraries.
 - [source/README.md](source/README.md): file source implementations.
 
 ## Contributing

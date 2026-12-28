@@ -31,7 +31,20 @@ TESTDATA_URLS          = $(PARQUET_TESTING_DATA)/bloom_filter.xxhash.bin \
                          $(PARQUET_TESTING_DATA)/encrypt_columns_and_footer_disable_aad_storage.parquet.encrypted \
                          $(PARQUET_TESTING_DATA)/encrypt_columns_plaintext_footer.parquet.encrypted \
                          $(PARQUET_TESTING_DATA)/uniform_encryption.parquet.encrypted \
-                         $(PARQUET_TOOLS_DATA)/dict-page.parquet
+                         $(PARQUET_TESTING_DATA)/nullable.impala.parquet \
+                         $(PARQUET_TESTING_DATA)/nested_lists.snappy.parquet \
+                         $(PARQUET_TESTING_DATA)/nested_maps.snappy.parquet \
+                         $(PARQUET_TESTING_DATA)/map_no_value.parquet \
+                         $(PARQUET_TESTING_DATA)/int32_decimal.parquet \
+                         $(PARQUET_TESTING_DATA)/int64_decimal.parquet \
+                         $(PARQUET_TESTING_DATA)/fixed_length_decimal.parquet \
+                         $(PARQUET_TESTING_DATA)/byte_array_decimal.parquet \
+                         $(PARQUET_TESTING_DATA)/int96_from_spark.parquet \
+                         $(PARQUET_TESTING_DATA)/binary.parquet \
+                         $(PARQUET_TESTING_DATA)/json.parquet \
+                         $(PARQUET_TESTING_DATA)/bson.parquet \
+                         $(PARQUET_TOOLS_DATA)/dict-page.parquet \
+                         $(PARQUET_TOOLS_DATA)/all-types.parquet
 # The shredded_variant cases come whole, from a tarball of the same parquet-testing commit.
 SHREDDED_VARIANT_URL   = https://codeload.github.com/apache/parquet-testing/tar.gz/$(PARQUET_TESTING_COMMIT)
 TESTDATA_MANIFEST      = $(TESTDATA_URLS) $(SHREDDED_VARIANT_URL)
