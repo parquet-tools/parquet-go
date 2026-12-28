@@ -80,11 +80,11 @@ func (b builder) expandItem(item *Item, stack *[]*Item, schemaElements *[]*forma
 			return fmt.Errorf("create struct schema for %s: %w", item.Info.InName, err)
 		}
 	case item.GoType.Kind() == reflect.Map:
-		createMapSchema(item, stack, schemaElements, infos)
+		return createMapSchema(item, stack, schemaElements, infos)
 	case item.Info.RepetitionType == format.FieldRepetitionType_REPEATED:
 		return b.expandRepeated(item, stack, schemaElements, infos, binaryStrings)
 	default:
-		createListSchema(item, stack, schemaElements, infos)
+		return createListSchema(item, stack, schemaElements, infos)
 	}
 	return nil
 }

@@ -937,6 +937,105 @@ func TestNewSchemaHandlerFromStruct_RepeatedElements(t *testing.T) {
 	}
 }
 
+func TestNewSchemaHandlerFromStruct_ExplicitRepetitionType(t *testing.T) {
+	type inner struct {
+		A int32 `parquet:"name=a, type=INT32"`
+	}
+	rejected := map[string]struct {
+		obj    any
+		errMsg string
+	}{
+		"scalar": {new(struct {
+			V *int32 `parquet:"name=v, type=INT32, repetitiontype=REQUIRED"`
+		}), "field [V]: a REQUIRED field cannot be a pointer, got *int32"},
+		"struct": {new(struct {
+			V *inner `parquet:"name=v, repetitiontype=REQUIRED"`
+		}), "field [V]: a REQUIRED field cannot be a pointer, got *schema.inner"},
+		"list": {new(struct {
+			V *[]int32 `parquet:"name=v, type=LIST, valuetype=INT32, repetitiontype=REQUIRED"`
+		}), "field [V]: a REQUIRED field cannot be a pointer, got *[]int32"},
+		"map": {new(struct {
+			V *map[string]int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, valuetype=INT32, repetitiontype=REQUIRED"`
+		}), "field [V]: a REQUIRED field cannot be a pointer, got *map[string]int32"},
+		"variant": {new(struct {
+			V *any `parquet:"name=v, type=VARIANT, repetitiontype=REQUIRED"`
+		}), "field [V]: a REQUIRED field cannot be a pointer, got *interface {}"},
+		"list_element_required_ptr": {new(struct {
+			V []*int32 `parquet:"name=v, type=LIST, valuetype=INT32, valuerepetitiontype=REQUIRED"`
+		}), "field [V]: a REQUIRED LIST element cannot be a pointer, got *int32"},
+		"list_element_repeated_ptr": {new(struct {
+			V []*int32 `parquet:"name=v, type=LIST, valuetype=INT32, valuerepetitiontype=REPEATED"`
+		}), "field [V]: a LIST element cannot be REPEATED"},
+		"list_element_repeated_val": {new(struct {
+			V []int32 `parquet:"name=v, type=LIST, valuetype=INT32, valuerepetitiontype=REPEATED"`
+		}), "field [V]: a LIST element cannot be REPEATED"},
+		"map_value_required_ptr": {new(struct {
+			V map[string]*int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, valuetype=INT32, valuerepetitiontype=REQUIRED"`
+		}), "field [V]: a REQUIRED MAP value cannot be a pointer, got *int32"},
+		"map_value_repeated_ptr": {new(struct {
+			V map[string]*int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, valuetype=INT32, valuerepetitiontype=REPEATED"`
+		}), "field [V]: a MAP value cannot be REPEATED"},
+		"map_key_optional": {new(struct {
+			V map[string]int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, keyrepetitiontype=OPTIONAL, valuetype=INT32"`
+		}), "field [V]: a MAP key must be REQUIRED, got OPTIONAL"},
+		"map_key_repeated": {new(struct {
+			V map[string]int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, keyrepetitiontype=REPEATED, valuetype=INT32"`
+		}), "field [V]: a MAP key must be REQUIRED, got REPEATED"},
+	}
+	for name, tc := range rejected {
+		t.Run("reject/"+name, func(t *testing.T) {
+			_, err := NewSchemaHandlerFromStruct(tc.obj)
+			require.ErrorContains(t, err, tc.errMsg)
+		})
+	}
+
+	accepted := map[string]struct {
+		obj  any
+		path []string
+		want format.FieldRepetitionType
+	}{
+		"omitted_pointer_is_optional": {new(struct {
+			V *int32 `parquet:"name=v, type=INT32"`
+		}), []string{"V"}, format.FieldRepetitionType_OPTIONAL},
+		"explicit_optional_pointer": {new(struct {
+			V *int32 `parquet:"name=v, type=INT32, repetitiontype=OPTIONAL"`
+		}), []string{"V"}, format.FieldRepetitionType_OPTIONAL},
+		"explicit_required_value": {new(struct {
+			V int32 `parquet:"name=v, type=INT32, repetitiontype=REQUIRED"`
+		}), []string{"V"}, format.FieldRepetitionType_REQUIRED},
+		"omitted_list_element_pointer": {new(struct {
+			V []*int32 `parquet:"name=v, type=LIST, valuetype=INT32"`
+		}), []string{"V", "List", "Element"}, format.FieldRepetitionType_OPTIONAL},
+		"explicit_optional_list_element_pointer": {new(struct {
+			V []*int32 `parquet:"name=v, type=LIST, valuetype=INT32, valuerepetitiontype=OPTIONAL"`
+		}), []string{"V", "List", "Element"}, format.FieldRepetitionType_OPTIONAL},
+		"explicit_optional_list_element_non_pointer": {new(struct {
+			V []int32 `parquet:"name=v, type=LIST, valuetype=INT32, valuerepetitiontype=OPTIONAL"`
+		}), []string{"V", "List", "Element"}, format.FieldRepetitionType_OPTIONAL},
+		"omitted_map_value_pointer": {new(struct {
+			V map[string]*int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, valuetype=INT32"`
+		}), []string{"V", "Key_value", "Value"}, format.FieldRepetitionType_OPTIONAL},
+		"explicit_optional_map_value_pointer": {new(struct {
+			V map[string]*int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, valuetype=INT32, valuerepetitiontype=OPTIONAL"`
+		}), []string{"V", "Key_value", "Value"}, format.FieldRepetitionType_OPTIONAL},
+		"explicit_optional_map_value_non_pointer": {new(struct {
+			V map[string]int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, valuetype=INT32, valuerepetitiontype=OPTIONAL"`
+		}), []string{"V", "Key_value", "Value"}, format.FieldRepetitionType_OPTIONAL},
+		"explicit_required_map_key": {new(struct {
+			V map[string]int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, keyrepetitiontype=REQUIRED, valuetype=INT32"`
+		}), []string{"V", "Key_value", "Key"}, format.FieldRepetitionType_REQUIRED},
+	}
+	for name, tc := range accepted {
+		t.Run("accept/"+name, func(t *testing.T) {
+			sh, err := NewSchemaHandlerFromStruct(tc.obj)
+			require.NoError(t, err)
+			idx := goLookup(sh, append([]string{"Parquet_go_root"}, tc.path...))
+			require.GreaterOrEqual(t, idx, int32(0))
+			require.Equal(t, tc.want, sh.SchemaElements[idx].GetRepetitionType())
+		})
+	}
+}
+
 func TestNewSchemaHandlerFromStruct_Int96ByteSlice(t *testing.T) {
 	tests := []struct {
 		name string
