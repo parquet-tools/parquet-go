@@ -84,6 +84,39 @@ func (pw *ParquetWriter) validateValueEncodings() error {
 	return nil
 }
 
+func canHoldOptionalNull(t reflect.Type, colType string) bool {
+	return t.Kind() == reflect.Pointer || (t.Kind() == reflect.Interface && colType == "VARIANT")
+}
+
+func validateOptionalElement(t reflect.Type, tag *schema.Tag, fieldPath []string) error {
+	if tag.Type == "VARIANT" ||
+		tag.RepetitionType == format.FieldRepetitionType_REPEATED ||
+		tag.Value.RepetitionType != format.FieldRepetitionType_OPTIONAL {
+		return nil
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	var elemPath []string
+	switch t.Kind() {
+	case reflect.Slice:
+		// A byte-backed physical type takes []byte as one scalar leaf, not a LIST.
+		if tag.Type == "BYTE_ARRAY" || tag.Type == "FIXED_LEN_BYTE_ARRAY" || tag.Type == "INT96" {
+			return nil
+		}
+		elemPath = append(fieldPath[:len(fieldPath):len(fieldPath)], "list", "element")
+	case reflect.Map:
+		elemPath = append(fieldPath[:len(fieldPath):len(fieldPath)], "key_value", "value")
+	default:
+		return nil
+	}
+	if elem := t.Elem(); !canHoldOptionalNull(elem, tag.Value.Type) {
+		return fmt.Errorf("field [%s]: OPTIONAL requires a pointer, got %s",
+			columnpath.Format(elemPath), elem)
+	}
+	return nil
+}
+
 // validateOptionalFields rejects OPTIONAL struct fields that cannot hold a null.
 func validateOptionalFields(t reflect.Type, path []string) error {
 	// Marshal writes an OPTIONAL field as null only for a nil pointer, or a nil VARIANT interface,
@@ -105,11 +138,12 @@ func validateOptionalFields(t reflect.Type, path []string) error {
 			return fmt.Errorf("parse tag for field %s: %w", f.Name, err)
 		}
 		fieldPath := append(path[:len(path):len(path)], tag.ExName)
-		if tag.RepetitionType == format.FieldRepetitionType_OPTIONAL &&
-			f.Type.Kind() != reflect.Pointer &&
-			(f.Type.Kind() != reflect.Interface || tag.Type != "VARIANT") {
+		if tag.RepetitionType == format.FieldRepetitionType_OPTIONAL && !canHoldOptionalNull(f.Type, tag.Type) {
 			return fmt.Errorf("field [%s]: OPTIONAL requires a pointer, got %s",
 				columnpath.Format(fieldPath), f.Type)
+		}
+		if err := validateOptionalElement(f.Type, tag, fieldPath); err != nil {
+			return err
 		}
 		// VARIANT fields are encoded whole, never expanded from their Go type.
 		if tag.Type == "VARIANT" || tag.Value.Type == "VARIANT" {

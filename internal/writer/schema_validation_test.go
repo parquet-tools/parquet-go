@@ -420,9 +420,36 @@ func TestValidateOptionalFields(t *testing.T) {
 		"list": {new(struct {
 			V []*string `parquet:"name=v, type=LIST, valuetype=BYTE_ARRAY, valueconvertedtype=UTF8, repetitiontype=OPTIONAL"`
 		}), "field [v]: OPTIONAL requires a pointer, got []*string"},
+		"list-element": {new(struct {
+			V []int32 `parquet:"name=v, type=LIST, valuetype=INT32, valuerepetitiontype=OPTIONAL"`
+		}), "field [v.list.element]: OPTIONAL requires a pointer, got int32"},
+		"optional-list-element": {new(struct {
+			V *[]int32 `parquet:"name=v, type=LIST, valuetype=INT32, valuerepetitiontype=OPTIONAL"`
+		}), "field [v.list.element]: OPTIONAL requires a pointer, got int32"},
+		"list-variant-interface": {new(struct {
+			V []any `parquet:"name=v, type=LIST, valuetype=VARIANT, valuerepetitiontype=OPTIONAL"`
+		}), ""},
 		"map": {new(struct {
 			V map[string]int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, keyconvertedtype=UTF8, valuetype=INT32, repetitiontype=OPTIONAL"`
 		}), "field [v]: OPTIONAL requires a pointer, got map[string]int32"},
+		"map-value": {new(struct {
+			V map[string]int32 `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, keyconvertedtype=UTF8, valuetype=INT32, valuerepetitiontype=OPTIONAL"`
+		}), "field [v.key_value.value]: OPTIONAL requires a pointer, got int32"},
+		"map-variant-interface": {new(struct {
+			V map[string]any `parquet:"name=v, type=MAP, keytype=BYTE_ARRAY, keyconvertedtype=UTF8, valuetype=VARIANT, valuerepetitiontype=OPTIONAL"`
+		}), ""},
+		"scalar-with-valuerepetitiontype": {new(struct {
+			V int32 `parquet:"name=v, type=INT32, valuerepetitiontype=OPTIONAL"`
+		}), ""},
+		"bytes-with-valuerepetitiontype": {new(struct {
+			V []byte `parquet:"name=v, type=BYTE_ARRAY, valuerepetitiontype=OPTIONAL"`
+		}), ""},
+		"variant-slice-with-valuerepetitiontype": {new(struct {
+			V []int32 `parquet:"name=v, type=VARIANT, valuerepetitiontype=OPTIONAL"`
+		}), ""},
+		"variant-map-with-valuerepetitiontype": {new(struct {
+			V map[string]int32 `parquet:"name=v, type=VARIANT, valuerepetitiontype=OPTIONAL"`
+		}), ""},
 		"struct": {new(struct {
 			V innerOK `parquet:"name=v, repetitiontype=OPTIONAL"`
 		}), "field [v]: OPTIONAL requires a pointer, got writer.innerOK"},

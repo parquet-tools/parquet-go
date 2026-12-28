@@ -182,13 +182,27 @@ func fieldItem(f reflect.StructField, tagStr string) (*Item, error) {
 		// Not even a pointer to one: a REPEATED field is never null, it has no elements instead.
 		return nil, fmt.Errorf("field [%s]: a REPEATED field takes a slice, not %v", info.InName, f.Type)
 	case f.Type.Kind() == reflect.Pointer:
+		if info.repetitionTypeSet && info.RepetitionType == format.FieldRepetitionType_REQUIRED {
+			return nil, fmt.Errorf("field [%s]: a REQUIRED field cannot be a pointer, got %v", info.InName, f.Type)
+		}
 		item.GoType = f.Type.Elem()
 		item.Info.RepetitionType = format.FieldRepetitionType_OPTIONAL
 	}
 	return item, nil
 }
 
-func createListSchema(item *Item, stack *[]*Item, schemaElements *[]*format.SchemaElement, infos *[]*Tag) {
+func createListSchema(item *Item, stack *[]*Item, schemaElements *[]*format.SchemaElement, infos *[]*Tag) error {
+	elemType := item.GoType.Elem()
+	if item.Info.Value.repetitionTypeSet {
+		switch item.Info.Value.RepetitionType {
+		case format.FieldRepetitionType_REPEATED:
+			return fmt.Errorf("field [%s]: a LIST element cannot be REPEATED", item.Info.InName)
+		case format.FieldRepetitionType_REQUIRED:
+			if elemType.Kind() == reflect.Pointer {
+				return fmt.Errorf("field [%s]: a REQUIRED LIST element cannot be a pointer, got %v", item.Info.InName, elemType)
+			}
+		}
+	}
 	schema := format.NewSchemaElement()
 	schema.Name = item.Info.InName
 	rt1 := item.Info.RepetitionType
@@ -218,17 +232,32 @@ func createListSchema(item *Item, stack *[]*Item, schemaElements *[]*format.Sche
 	newItem.Info = GetValueTagMap(item.Info)
 	newItem.Info.InName = "Element"
 	newItem.Info.ExName = "element"
-	newItem.GoType = item.GoType.Elem()
+	newItem.GoType = elemType
 	if newItem.GoType.Kind() == reflect.Pointer {
 		newItem.Info.RepetitionType = format.FieldRepetitionType_OPTIONAL
-		newItem.GoType = item.GoType.Elem().Elem()
-	} else {
+		newItem.GoType = elemType.Elem()
+	} else if !newItem.Info.repetitionTypeSet {
 		newItem.Info.RepetitionType = format.FieldRepetitionType_REQUIRED
 	}
 	*stack = append(*stack, newItem)
+	return nil
 }
 
-func createMapSchema(item *Item, stack *[]*Item, schemaElements *[]*format.SchemaElement, infos *[]*Tag) {
+func createMapSchema(item *Item, stack *[]*Item, schemaElements *[]*format.SchemaElement, infos *[]*Tag) error {
+	if item.Info.Key.repetitionTypeSet && item.Info.Key.RepetitionType != format.FieldRepetitionType_REQUIRED {
+		return fmt.Errorf("field [%s]: a MAP key must be REQUIRED, got %v", item.Info.InName, item.Info.Key.RepetitionType)
+	}
+	valType := item.GoType.Elem()
+	if item.Info.Value.repetitionTypeSet {
+		switch item.Info.Value.RepetitionType {
+		case format.FieldRepetitionType_REPEATED:
+			return fmt.Errorf("field [%s]: a MAP value cannot be REPEATED", item.Info.InName)
+		case format.FieldRepetitionType_REQUIRED:
+			if valType.Kind() == reflect.Pointer {
+				return fmt.Errorf("field [%s]: a REQUIRED MAP value cannot be a pointer, got %v", item.Info.InName, valType)
+			}
+		}
+	}
 	schema := format.NewSchemaElement()
 	schema.Name = item.Info.InName
 	rt1 := item.Info.RepetitionType
@@ -259,11 +288,11 @@ func createMapSchema(item *Item, stack *[]*Item, schemaElements *[]*format.Schem
 
 	newItem := NewItem()
 	newItem.Info = GetValueTagMap(item.Info)
-	newItem.GoType = item.GoType.Elem()
+	newItem.GoType = valType
 	if newItem.GoType.Kind() == reflect.Pointer {
 		newItem.Info.RepetitionType = format.FieldRepetitionType_OPTIONAL
-		newItem.GoType = item.GoType.Elem().Elem()
-	} else {
+		newItem.GoType = valType.Elem()
+	} else if !newItem.Info.repetitionTypeSet {
 		newItem.Info.RepetitionType = format.FieldRepetitionType_REQUIRED
 	}
 	*stack = append(*stack, newItem)
@@ -273,4 +302,5 @@ func createMapSchema(item *Item, stack *[]*Item, schemaElements *[]*format.Schem
 	newItem.GoType = item.GoType.Key()
 	newItem.Info.RepetitionType = format.FieldRepetitionType_REQUIRED
 	*stack = append(*stack, newItem)
+	return nil
 }

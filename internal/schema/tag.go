@@ -21,6 +21,7 @@ type fieldAttr struct {
 	CompressionLevel *int                     // nil means use codec default level
 
 	lengthSet          bool // whether the tag carried an explicit length
+	repetitionTypeSet  bool // whether the tag carried an explicit repetitiontype
 	bloomFilter        bool
 	bloomFilterSize    int32
 	convertedType      string
@@ -86,6 +87,7 @@ func (mp *fieldAttr) update(key, val string) error {
 		if err != nil {
 			return fmt.Errorf("parse repetitiontype: %w", err)
 		}
+		mp.repetitionTypeSet = true
 	case "encoding":
 		mp.Encoding, err = format.EncodingFromString(strings.ToUpper(val))
 		if err != nil {

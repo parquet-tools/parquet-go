@@ -81,7 +81,7 @@ func TestFieldAttr_Update(t *testing.T) {
 		"isadjustedtoutc-bad":           {"isadjustedtoutc", "abc", fieldAttr{}, "parse isadjustedtoutc value"},
 		"omitstats-good":                {"omitstats", "true", fieldAttr{OmitStats: true}, ""},
 		"omitstats-bad":                 {"omitstats", "abc", fieldAttr{}, "parse omitstats value"},
-		"repetitiontype-good":           {"repetitiontype", "repeated", fieldAttr{RepetitionType: format.FieldRepetitionType_REPEATED}, ""},
+		"repetitiontype-good":           {"repetitiontype", "repeated", fieldAttr{RepetitionType: format.FieldRepetitionType_REPEATED, repetitionTypeSet: true}, ""},
 		"repetitiontype-bad":            {"repetitiontype", "foobar", fieldAttr{}, "parse repetitiontype:"},
 		"encoding-good":                 {"encoding", "plain", fieldAttr{Encoding: format.Encoding_PLAIN}, ""},
 		"encoding-bad":                  {"encoding", "foobar", fieldAttr{}, "parse encoding:"},
@@ -986,7 +986,7 @@ func TestStringToTag(t *testing.T) {
 		"tag-bad":          {"foo=bar", Tag{}, "parse tag"},
 		"key-good":         {"keytype=INT32,KeyConvertedtype=TIME", Tag{Key: fieldAttr{Type: "INT32", convertedType: "TIME"}}, ""},
 		"key-bad":          {"keyfoo=bar", Tag{}, "parse tag"},
-		"value-good":       {"valuetype=INT32, valuerepetitiontype=REPEATED", Tag{Value: fieldAttr{Type: "INT32", RepetitionType: format.FieldRepetitionType_REPEATED}}, ""},
+		"value-good":       {"valuetype=INT32, valuerepetitiontype=REPEATED", Tag{Value: fieldAttr{Type: "INT32", RepetitionType: format.FieldRepetitionType_REPEATED, repetitionTypeSet: true}}, ""},
 		"value-bad":        {"valuefoo=bar", Tag{}, "parse tag"},
 		"compression-nil":  {"type=INT32", Tag{fieldAttr: fieldAttr{Type: "INT32", CompressionCodec: nil}}, ""}, // CompressionCodec is nil when not specified
 		"compression-set":  {"type=INT32,compression=GZIP", Tag{fieldAttr: fieldAttr{Type: "INT32", CompressionCodec: common.ToPtr(format.CompressionCodec_GZIP)}}, ""},
