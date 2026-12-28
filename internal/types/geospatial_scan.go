@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // checkGeospatialColumn reports a geospatial annotation on a column that cannot hold WKB.

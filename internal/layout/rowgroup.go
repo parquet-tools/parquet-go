@@ -1,7 +1,7 @@
 package layout
 
 import (
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // RowGroup stores the RowGroup in parquet file

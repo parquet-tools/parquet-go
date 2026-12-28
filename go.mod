@@ -1,4 +1,4 @@
-module github.com/parquet-tools/parquet
+module github.com/parquet-tools/parquet-go
 
 go 1.25.0
 

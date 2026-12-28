@@ -10,11 +10,11 @@ import (
 	"github.com/apache/thrift/lib/go/thrift"
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
-	"github.com/parquet-tools/parquet/internal/encoding"
-	"github.com/parquet-tools/parquet/internal/layout"
-	"github.com/parquet-tools/parquet/internal/writer"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/encoding"
+	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/writer"
 )
 
 func tinyRunParquet(t *testing.T, count int32) []byte {

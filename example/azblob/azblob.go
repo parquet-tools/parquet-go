@@ -20,9 +20,9 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 
-	"github.com/parquet-tools/parquet/source/azblob"
+	"github.com/parquet-tools/parquet-go/source/azblob"
 )
 
 type Student struct {

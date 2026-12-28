@@ -3,7 +3,7 @@ package schema
 import (
 	"errors"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // ValidateElements checks sh as a schema to write with, returning the index of the first element that fails.

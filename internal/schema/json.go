@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 type JSONSchemaItemType struct {

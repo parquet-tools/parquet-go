@@ -5,8 +5,8 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/encoding"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/encoding"
 )
 
 // HashValue hashes a value's plain encoding with xxHash, without a BYTE_ARRAY's length prefix,

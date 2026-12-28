@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 // Row contains an always-null column using the UNKNOWN logical type.

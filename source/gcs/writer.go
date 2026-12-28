@@ -9,7 +9,7 @@ import (
 
 	"cloud.google.com/go/storage"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 var (

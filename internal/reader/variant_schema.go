@@ -1,9 +1,9 @@
 package reader
 
 import (
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/perr"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // withFileVariants matches each unshredded reader VARIANT group to its file VARIANT group and splices

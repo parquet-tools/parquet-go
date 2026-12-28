@@ -1,8 +1,8 @@
 package layout
 
 import (
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 func NewTableFromTable(src *Table) *Table {

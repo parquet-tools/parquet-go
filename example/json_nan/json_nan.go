@@ -19,9 +19,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 const schema = `

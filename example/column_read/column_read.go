@@ -7,7 +7,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 type Student struct {

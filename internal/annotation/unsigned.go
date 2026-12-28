@@ -1,7 +1,7 @@
 // Package annotation reads integer annotations the types and marshal packages must agree on.
 package annotation
 
-import "github.com/parquet-tools/parquet/format"
+import "github.com/parquet-tools/parquet-go/format"
 
 // UnsignedWidth reports the width an unsigned integer annotation declares, or 0; a logical type hides the converted one, as on read.
 func UnsignedWidth(cT *format.ConvertedType, lT *format.LogicalType) int {

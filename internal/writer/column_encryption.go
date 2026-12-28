@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/parquet-tools/parquet/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 )
 
 // ColumnEncryptionOption selects how WithColumnEncrypted encrypts a column. Only

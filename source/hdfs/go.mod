@@ -1,4 +1,4 @@
-module github.com/parquet-tools/parquet/source/hdfs
+module github.com/parquet-tools/parquet-go/source/hdfs
 
 go 1.25.0
 
@@ -30,4 +30,4 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-require github.com/parquet-tools/parquet v0.9.0
+require github.com/parquet-tools/parquet-go v0.0.2

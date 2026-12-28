@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/parquet-tools/parquet/internal/layout"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // mapKeyTracker rejects distinct property names that write the same Parquet key,

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // jsonNode is a JSON value waiting to be written at the schema element at Index and its levels.

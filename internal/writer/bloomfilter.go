@@ -5,11 +5,11 @@ import (
 
 	"github.com/apache/thrift/lib/go/thrift"
 
-	"github.com/parquet-tools/parquet/internal/bloomfilter"
-	"github.com/parquet-tools/parquet/internal/columnpath"
-	"github.com/parquet-tools/parquet/internal/encryption"
-	"github.com/parquet-tools/parquet/internal/layout"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/bloomfilter"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/encryption"
+	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 func (pw *ParquetWriter) writeBloomFilters() error {

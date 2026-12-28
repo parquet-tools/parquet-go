@@ -6,9 +6,9 @@ import (
 	"context"
 	"log"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 
-	"github.com/parquet-tools/parquet/source/hdfs"
+	"github.com/parquet-tools/parquet-go/source/hdfs"
 )
 
 type Student struct {

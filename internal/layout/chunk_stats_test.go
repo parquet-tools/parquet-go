@@ -6,9 +6,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
-	"github.com/parquet-tools/parquet/internal/types"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/types"
 )
 
 // TestPopulateStatistics_EncodeErrors covers the min and max encoding errors for a value whose Go

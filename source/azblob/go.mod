@@ -1,4 +1,4 @@
-module github.com/parquet-tools/parquet/source/azblob
+module github.com/parquet-tools/parquet-go/source/azblob
 
 go 1.25.0
 
@@ -28,4 +28,4 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 )
 
-require github.com/parquet-tools/parquet v0.9.0
+require github.com/parquet-tools/parquet-go v0.0.2

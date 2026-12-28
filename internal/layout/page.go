@@ -6,12 +6,12 @@ import (
 	"io"
 	"math"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
-	"github.com/parquet-tools/parquet/internal/compress"
-	"github.com/parquet-tools/parquet/internal/encryption"
-	"github.com/parquet-tools/parquet/internal/schema"
-	"github.com/parquet-tools/parquet/internal/types"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/compress"
+	"github.com/parquet-tools/parquet-go/internal/encryption"
+	"github.com/parquet-tools/parquet-go/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/types"
 )
 
 // DefaultMaxPageSize is the default page size limit, 256 MB, against files that declare huge pages

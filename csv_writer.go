@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	iwriter "github.com/parquet-tools/parquet/internal/writer"
+	iwriter "github.com/parquet-tools/parquet-go/internal/writer"
 )
 
 // CSVWriter writes CSV-style rows defined by metadata tags to Parquet output.

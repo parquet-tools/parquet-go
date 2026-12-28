@@ -12,10 +12,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/internal/layout"
-	"github.com/parquet-tools/parquet/internal/pio"
-	"github.com/parquet-tools/parquet/internal/schema"
-	"github.com/parquet-tools/parquet/internal/writer"
+	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/pio"
+	"github.com/parquet-tools/parquet-go/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/writer"
 )
 
 type countedReaderAt struct {

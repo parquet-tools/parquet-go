@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"reflect"
 
-	"github.com/parquet-tools/parquet"
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 const (

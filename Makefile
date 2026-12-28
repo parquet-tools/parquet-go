@@ -6,7 +6,7 @@ SHELL:=/bin/bash
 BUILD_TIME  = $(shell date +%FT%T%z)
 BUILD_DIR   = $(CURDIR)/build
 GIT_HASH    = $(shell git rev-parse --short HEAD)
-PKG_PREFIX  = github.com/parquet-tools/parquet
+PKG_PREFIX  = github.com/parquet-tools/parquet-go
 VERSION     = $(shell git describe --tags --always)
 
 PAGES_DIR    = $(BUILD_DIR)/pages

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/parquet-tools/parquet/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/common"
 )
 
 // IntervalToString formats a 12-byte Parquet INTERVAL as months, days and seconds.

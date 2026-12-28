@@ -8,9 +8,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/internal/columnpath"
-	"github.com/parquet-tools/parquet/internal/schema"
-	"github.com/parquet-tools/parquet/internal/writer"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/writer"
 )
 
 type fuzzReaderRow struct {

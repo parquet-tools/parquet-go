@@ -7,8 +7,8 @@ import (
 	"math"
 	"sync"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/perr"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 // DefaultMaxDecompressedSize is the default decompressed size limit, 256 MB, against small payloads

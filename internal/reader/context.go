@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/parquet-tools/parquet/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 func (pr *ParquetReader) context() context.Context {

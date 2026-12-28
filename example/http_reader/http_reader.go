@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 
-	"github.com/parquet-tools/parquet/source/http"
+	"github.com/parquet-tools/parquet-go/source/http"
 )
 
 func main() {

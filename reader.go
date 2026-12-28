@@ -7,8 +7,8 @@ import (
 	"iter"
 	"reflect"
 
-	"github.com/parquet-tools/parquet/internal/perr"
-	ireader "github.com/parquet-tools/parquet/internal/reader"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	ireader "github.com/parquet-tools/parquet-go/internal/reader"
 )
 
 var _ io.Closer = (*Reader[any])(nil)

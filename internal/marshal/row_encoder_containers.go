@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/parquet-tools/parquet/internal/cycle"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/cycle"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 func (re *RowEncoder) encodeStruct(cn *compiledNode, val reflect.Value, dl, rl int32, guard *cycle.Guard) error {

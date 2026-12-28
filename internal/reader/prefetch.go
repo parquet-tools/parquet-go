@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/parquet-tools/parquet/internal/pio"
+	"github.com/parquet-tools/parquet-go/internal/pio"
 )
 
 // minWindow keeps a prefetch window worth a request when the read memory limit is spread over many columns.

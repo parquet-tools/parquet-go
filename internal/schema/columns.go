@@ -3,7 +3,7 @@ package schema
 import (
 	"slices"
 
-	"github.com/parquet-tools/parquet/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 )
 
 // Leaves returns the index in SchemaElements of each leaf column, in schema order.

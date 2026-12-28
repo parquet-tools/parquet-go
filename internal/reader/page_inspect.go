@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/layout"
-	"github.com/parquet-tools/parquet/internal/pio"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/pio"
 )
 
 // GetAllPageHeaders returns metadata for all pages in a column chunk using ctx.

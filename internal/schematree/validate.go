@@ -3,7 +3,7 @@ package schematree
 import (
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // Validate checks that the elements describe exactly one complete root subtree.

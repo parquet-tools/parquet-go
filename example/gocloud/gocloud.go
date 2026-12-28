@@ -25,9 +25,9 @@ import (
 	_ "gocloud.dev/blob/memblob"
 	_ "gocloud.dev/blob/s3blob"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 
-	"github.com/parquet-tools/parquet/source/gocloud"
+	"github.com/parquet-tools/parquet-go/source/gocloud"
 )
 
 type Student struct {

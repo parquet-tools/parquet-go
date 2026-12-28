@@ -3,7 +3,7 @@ package writer
 import (
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // WithSortingColumns records the row order within each row group by zero-based leaf ordinal,

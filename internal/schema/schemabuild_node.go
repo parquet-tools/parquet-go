@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 func parseStructFieldTag(tag, fieldName string) (*Tag, error) {

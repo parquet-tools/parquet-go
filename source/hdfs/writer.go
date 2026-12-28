@@ -10,7 +10,7 @@ import (
 
 	"github.com/colinmarc/hdfs/v2"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 var (

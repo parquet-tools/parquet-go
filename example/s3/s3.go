@@ -18,9 +18,9 @@ import (
 	"os"
 	"slices"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 
-	"github.com/parquet-tools/parquet/source/s3"
+	"github.com/parquet-tools/parquet-go/source/s3"
 )
 
 type Student struct {

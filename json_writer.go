@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	iwriter "github.com/parquet-tools/parquet/internal/writer"
+	iwriter "github.com/parquet-tools/parquet-go/internal/writer"
 )
 
 // JSONWriter writes JSON-encoded rows against a JSON Parquet schema.

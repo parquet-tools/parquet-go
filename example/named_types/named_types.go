@@ -11,9 +11,9 @@ import (
 	"log"
 	"time"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 // Each type below is defined from a built-in and writes, reads and renders as that built-in.

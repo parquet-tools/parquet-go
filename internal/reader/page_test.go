@@ -11,9 +11,9 @@ import (
 	"github.com/apache/thrift/lib/go/thrift"
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/encryption"
-	"github.com/parquet-tools/parquet/internal/layout"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/encryption"
+	"github.com/parquet-tools/parquet-go/internal/layout"
 )
 
 const (

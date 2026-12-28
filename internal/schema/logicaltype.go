@@ -1,7 +1,7 @@
 package schema
 
 import (
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // GetLogicalTypeFromTag returns the LogicalType from a Tag.

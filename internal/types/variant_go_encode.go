@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/parquet-tools/parquet/internal/cycle"
+	"github.com/parquet-tools/parquet-go/internal/cycle"
 )
 
 func encodeGoValue(g *cycle.Guard, v any) ([]byte, error) {

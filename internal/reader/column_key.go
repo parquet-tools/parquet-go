@@ -4,9 +4,9 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/parquet-tools/parquet/internal/columnpath"
-	"github.com/parquet-tools/parquet/internal/perr"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // columnKeyOption is a decryption key that WithColumnKey set for a column's file path.

@@ -3,7 +3,7 @@ package common
 import (
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // FuncTable compares values and measures their unencoded size in bytes.

@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/parquet-tools/parquet/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 
 	"github.com/stretchr/testify/require"
 )

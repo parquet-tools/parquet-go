@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/parquet-tools/parquet/internal/perr"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // JSONWriter writes JSON-schema-defined data to parquet files. It is not safe for concurrent

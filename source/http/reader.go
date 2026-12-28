@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 var (

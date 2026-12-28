@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 )
 
 // applyOptionsForTest applies options to a fresh ParquetWriter and returns its encryption config

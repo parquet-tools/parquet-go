@@ -3,9 +3,9 @@ package schema
 import (
 	"fmt"
 
-	"github.com/parquet-tools/parquet/internal/common"
-	"github.com/parquet-tools/parquet/internal/perr"
-	"github.com/parquet-tools/parquet/internal/schematree"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/schematree"
 )
 
 // NewSchemaHandlerFromSchemaHandler checks tree completeness and nonempty, unique sibling names before rebuilding.

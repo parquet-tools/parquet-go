@@ -9,7 +9,7 @@ import (
 
 	"github.com/ncw/swift"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 var (

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 func TimeToTIME_MILLIS(t time.Time, adjustedToUTC bool) int64 {

@@ -1,6 +1,6 @@
 # Go-to-Parquet Type Mapping Matrix
 
-This document summarizes Go-to-Parquet mappings in `github.com/parquet-tools/parquet` across struct tags, inferred `parquet.Reader[any]` reads, typed `parquet.Reader[T]` / `parquet.Writer[T]` calls, and `parquet.ConvertToJSONFriendly`, alongside Go round-trip boundaries and the pinned fixtures verified in `make test`. Detailed per-type rules live in [README.md](README.md#type-system), and library interoperability with other Parquet implementations lives in [compatibility.md](compatibility.md).
+This document summarizes Go-to-Parquet mappings in `github.com/parquet-tools/parquet-go` across struct tags, inferred `parquet.Reader[any]` reads, typed `parquet.Reader[T]` / `parquet.Writer[T]` calls, and `parquet.ConvertToJSONFriendly`, alongside Go round-trip boundaries and the pinned fixtures verified in `make test`. Detailed per-type rules live in [README.md](README.md#type-system), and library interoperability with other Parquet implementations lives in [compatibility.md](compatibility.md).
 
 ## Contents
 

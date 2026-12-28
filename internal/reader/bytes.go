@@ -3,10 +3,10 @@ package reader
 import (
 	"reflect"
 
-	"github.com/parquet-tools/parquet/internal/types"
+	"github.com/parquet-tools/parquet-go/internal/types"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // inferredType returns the Go type of the whole row.

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/parquet-tools/parquet/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // schemaPaths finds the elements of a schema by file path, indexing names by lower case on first use.

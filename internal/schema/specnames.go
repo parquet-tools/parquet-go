@@ -3,8 +3,8 @@ package schema
 import (
 	"slices"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
 )
 
 // UseSpecNames gives the levels of each three-level LIST and each MAP in sh the file names writers must use.

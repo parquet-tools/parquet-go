@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/parquet-tools/parquet/internal/cycle"
+	"github.com/parquet-tools/parquet-go/internal/cycle"
 )
 
 func collectKeys(g *cycle.Guard, v any, keys map[string]struct{}) error {

@@ -5,10 +5,10 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/parquet-tools/parquet/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 )
 
 // ValidateUniqueNames rejects sibling fields sharing an external or internal name, which leaves one unaddressable.

@@ -12,7 +12,7 @@ import (
 
 	"github.com/ncw/swift"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 )
 
 const defaultStreamLimit = 256

@@ -3,8 +3,8 @@ package schema
 import (
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
 )
 
 // applyFixedTypeLength fills in the width the spec fixes for UUID, FLOAT16 and INTERVAL when the tag

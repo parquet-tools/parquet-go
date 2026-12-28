@@ -10,9 +10,9 @@ import (
 
 	"github.com/ncw/swift"
 
-	"github.com/parquet-tools/parquet"
+	"github.com/parquet-tools/parquet-go"
 
-	swiftsource "github.com/parquet-tools/parquet/source/swift"
+	swiftsource "github.com/parquet-tools/parquet-go/source/swift"
 )
 
 type Student struct {

@@ -3,8 +3,8 @@ package schema
 import (
 	"fmt"
 
-	"github.com/parquet-tools/parquet/format"
-	"github.com/parquet-tools/parquet/internal/common"
+	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
 )
 
 // NewSchemaHandlerFromMetadata builds a schema handler from CSV metadata.

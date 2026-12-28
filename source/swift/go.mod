@@ -1,4 +1,4 @@
-module github.com/parquet-tools/parquet/source/swift
+module github.com/parquet-tools/parquet-go/source/swift
 
 go 1.25.0
 
@@ -18,4 +18,4 @@ require (
 
 require go.yaml.in/yaml/v3 v3.0.5 // indirect
 
-require github.com/parquet-tools/parquet v0.9.0
+require github.com/parquet-tools/parquet-go v0.0.2

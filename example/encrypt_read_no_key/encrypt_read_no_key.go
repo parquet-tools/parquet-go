@@ -7,8 +7,8 @@ import (
 	"errors"
 	"log"
 
-	"github.com/parquet-tools/parquet"
-	sourcehttp "github.com/parquet-tools/parquet/source/http"
+	"github.com/parquet-tools/parquet-go"
+	sourcehttp "github.com/parquet-tools/parquet-go/source/http"
 )
 
 // fileURL is a parquet-testing reference file with a plaintext footer.

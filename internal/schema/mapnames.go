@@ -3,7 +3,7 @@ package schema
 import (
 	"slices"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 // mapKeyValueIndex returns the repeated key_value group of the MAP at idx, found by position; the value may be omitted.

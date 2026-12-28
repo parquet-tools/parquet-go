@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 func ReadPlain(bytesReader *bytes.Reader, dataType format.Type, cnt, bitWidth uint64) ([]any, error) {

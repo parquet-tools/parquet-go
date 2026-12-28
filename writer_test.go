@@ -15,8 +15,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/parquet-tools/parquet"
-	"github.com/parquet-tools/parquet/format"
+	"github.com/parquet-tools/parquet-go"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 const testRowSchema = `{"Tag":"name=root","Fields":[{"Tag":"name=id, inname=ID, type=INT64"},{"Tag":"name=name, inname=Name, type=BYTE_ARRAY, convertedtype=UTF8"}]}`
@@ -368,7 +368,7 @@ func TestBaseWriter(t *testing.T) {
 				opts []parquet.WriterOption
 				want string
 			}{
-				{"default", nil, "github.com/parquet-tools/parquet"},
+				{"default", nil, "github.com/parquet-tools/parquet-go"},
 				{"custom", []parquet.WriterOption{parquet.WithCreatedBy("app version 1.2.3 (build abc123)")}, "app version 1.2.3 (build abc123)"},
 				{"last option", []parquet.WriterOption{parquet.WithCreatedBy("first"), parquet.WithCreatedBy("分析")}, "分析"},
 			} {
