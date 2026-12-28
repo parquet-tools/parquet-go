@@ -37,7 +37,7 @@ const (
 func toJulianDay(t time.Time) (int64, int64) {
 	utc := t.UTC()
 
-	// Use seconds, not UnixNano: Julian days span 4713 BC to year 5874898, and nanoseconds
+	// Use seconds, not UnixNano: signed 32-bit Julian days span year -5884323 to 5874898, and nanoseconds
 	// cover only 292 years around the epoch.
 	sec := utc.Unix() + JULIAN_DAY_OF_EPOCH*secondsPerDay
 	days, rem := sec/secondsPerDay, sec%secondsPerDay

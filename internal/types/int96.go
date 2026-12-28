@@ -55,7 +55,7 @@ func ParseINT96String(s string) ([]byte, error) {
 }
 
 // parseWideYearRFC3339 parses an RFC3339 timestamp whose year may be negative or past 9999,
-// which time.Parse refuses but an INT96 Julian day (4713 BC to 5874898) holds and renders.
+// which time.Parse refuses but a signed 32-bit INT96 Julian day (-5884323 to 5874898) holds and renders.
 func parseWideYearRFC3339(s string) (time.Time, error) {
 	if len(s) == 0 {
 		return time.Parse(time.RFC3339Nano, s)

@@ -3,8 +3,11 @@ package parquet_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"reflect"
 	"testing"
 	"testing/synctest"
@@ -549,4 +552,261 @@ func TestEnforceUTF8Read(t *testing.T) {
 	_, _, err = c.DecodeStatisticsMinMax(c.Footer().Schema[1], c.Footer().RowGroups[0].Columns[0].MetaData.Statistics)
 	require.ErrorIs(t, err, parquet.ErrUnrenderable)
 	require.NoError(t, c.Close())
+}
+
+func TestTypeMappingRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	i32 := func(v int32) *int32 { return &v }
+
+	t.Run("nullability_and_repetition", func(t *testing.T) {
+		type inner struct {
+			A *int32 `parquet:"name=a, type=INT32"`
+		}
+		type row struct {
+			Req      int32              `parquet:"name=req, type=INT32"`
+			Opt      *int32             `parquet:"name=opt, type=INT32"`
+			OptGroup *inner             `parquet:"name=opt_group"`
+			OptList  *[]*int32          `parquet:"name=opt_list, type=LIST, valuetype=INT32"`
+			OptMap   *map[string]*int32 `parquet:"name=opt_map, type=MAP, keytype=BYTE_ARRAY, keyconvertedtype=UTF8, valuetype=INT32"`
+			Rep      []int32            `parquet:"name=rep, type=INT32, repetitiontype=REPEATED"`
+			Unk      *int32             `parquet:"name=unk, type=INT32, logicaltype=UNKNOWN, repetitiontype=OPTIONAL"`
+		}
+		emptyList := []*int32{}
+		listWithNull := []*int32{nil, i32(42)}
+		emptyMap := map[string]*int32{}
+		mapWithNull := map[string]*int32{"a": nil, "b": i32(7)}
+		in := []row{
+			{Req: 1, Opt: nil, OptGroup: nil, OptList: nil, OptMap: nil, Rep: nil, Unk: nil},
+			{Req: 2, Opt: i32(0), OptGroup: &inner{A: nil}, OptList: &emptyList, OptMap: &emptyMap, Rep: []int32{}, Unk: nil},
+			{Req: 3, Opt: i32(99), OptGroup: &inner{A: i32(5)}, OptList: &listWithNull, OptMap: &mapWithNull, Rep: []int32{10, 20}, Unk: nil},
+		}
+		var buf bytes.Buffer
+		pw, err := parquet.NewWriter[row](ctx, &buf)
+		require.NoError(t, err)
+		for _, r := range in {
+			require.NoError(t, pw.Write(ctx, r))
+		}
+		require.NoError(t, pw.Close())
+
+		pr, err := parquet.NewReader[row](ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, pr.Close()) }()
+		got := make([]row, len(in))
+		n, err := pr.Read(ctx, got)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(in)), n)
+
+		// Three-state preservation for optional scalar, struct, LIST, and MAP.
+		require.Nil(t, got[0].Opt)
+		require.Nil(t, got[0].OptGroup)
+		require.Nil(t, got[0].OptList)
+		require.Nil(t, got[0].OptMap)
+		require.Equal(t, i32(0), got[1].Opt)
+		require.NotNil(t, got[1].OptGroup)
+		require.Nil(t, got[1].OptGroup.A)
+		require.NotNil(t, got[1].OptList)
+		require.Empty(t, *got[1].OptList)
+		require.NotNil(t, got[1].OptMap)
+		require.Empty(t, *got[1].OptMap)
+		require.Equal(t, in[2], got[2])
+		// REPEATED collapses empty []int32{} and nil to nil slice on read.
+		require.Nil(t, got[0].Rep)
+		require.Nil(t, got[1].Rep)
+
+		// Reading OPTIONAL scalar into a non-pointer field collapses nil to zero.
+		type flatOpt struct {
+			Opt int32 `parquet:"name=opt, type=INT32, repetitiontype=OPTIONAL"`
+		}
+		prFlat, err := parquet.NewReader[flatOpt](ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, prFlat.Close()) }()
+		flat := make([]flatOpt, 3)
+		_, err = prFlat.Read(ctx, flat)
+		require.NoError(t, err)
+		require.Equal(t, []flatOpt{{0}, {0}, {99}}, flat)
+	})
+
+	t.Run("nested_list_and_map_via_json_schema", func(t *testing.T) {
+		const schemaJSON = `{
+			"Tag": "name=parquet_go_root",
+			"Fields": [
+				{"Tag": "name=list2d, inname=List2D, type=LIST", "Fields": [
+					{"Tag": "name=element, type=LIST", "Fields": [
+						{"Tag": "name=element, type=INT32, repetitiontype=OPTIONAL"}
+					]}
+				]},
+				{"Tag": "name=list_of_map, inname=ListOfMap, type=LIST", "Fields": [
+					{"Tag": "name=element, type=MAP", "Fields": [
+						{"Tag": "name=key, type=BYTE_ARRAY, logicaltype=STRING"},
+						{"Tag": "name=value, type=INT32, repetitiontype=OPTIONAL"}
+					]}
+				]},
+				{"Tag": "name=map_of_list, inname=MapOfList, type=MAP", "Fields": [
+					{"Tag": "name=key, type=BYTE_ARRAY, logicaltype=STRING"},
+					{"Tag": "name=value, type=LIST", "Fields": [
+						{"Tag": "name=element, type=INT32, repetitiontype=OPTIONAL"}
+					]}
+				]},
+				{"Tag": "name=map_of_map, inname=MapOfMap, type=MAP", "Fields": [
+					{"Tag": "name=key, type=BYTE_ARRAY, logicaltype=STRING"},
+					{"Tag": "name=value, type=MAP", "Fields": [
+						{"Tag": "name=key, type=BYTE_ARRAY, logicaltype=STRING"},
+						{"Tag": "name=value, type=INT32, repetitiontype=OPTIONAL"}
+					]}
+				]}
+			]
+		}`
+		type row struct {
+			List2D    [][]*int32
+			ListOfMap []map[string]*int32
+			MapOfList map[string][]*int32
+			MapOfMap  map[string]map[string]*int32
+		}
+		in := row{
+			List2D:    [][]*int32{{i32(1), nil}, {}},
+			ListOfMap: []map[string]*int32{{"k": i32(1), "n": nil}, {}},
+			MapOfList: map[string][]*int32{"nums": {i32(10), nil}, "empty": {}},
+			MapOfMap:  map[string]map[string]*int32{"outer": {"inner": i32(3)}},
+		}
+		var buf bytes.Buffer
+		pw, err := parquet.NewWriter[row](ctx, &buf, parquet.WithSchema(schemaJSON))
+		require.NoError(t, err)
+		require.NoError(t, pw.Write(ctx, in))
+		require.NoError(t, pw.Close())
+
+		pr, err := parquet.NewReader[any](ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, pr.Close()) }()
+		rows := make([]any, 1)
+		_, err = pr.Read(ctx, rows)
+		require.NoError(t, err)
+		jf, err := parquet.ConvertToJSONFriendly(rows[0], pr.Schema())
+		require.NoError(t, err)
+		gotJSON, err := json.Marshal(jf)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"list2d":[[1,null],[]],"list_of_map":[{"k":1,"n":null},{}],"map_of_list":{"empty":[],"nums":[10,null]},"map_of_map":{"outer":{"inner":3}}}`, string(gotJSON))
+	})
+
+	t.Run("decimals_timestamps_unsigned_binary", func(t *testing.T) {
+		type row struct {
+			Dec32   int32  `parquet:"name=dec32, type=INT32, logicaltype=DECIMAL, logicaltype.precision=9, logicaltype.scale=2"`
+			Dec64   int64  `parquet:"name=dec64, type=INT64, logicaltype=DECIMAL, logicaltype.precision=18, logicaltype.scale=4"`
+			DecFLBA []byte `parquet:"name=dec_flba, type=FIXED_LEN_BYTE_ARRAY, length=16, logicaltype=DECIMAL, logicaltype.precision=38, logicaltype.scale=6"`
+			DecBA   []byte `parquet:"name=dec_ba, type=BYTE_ARRAY, logicaltype=DECIMAL, logicaltype.precision=20, logicaltype.scale=3"`
+			DateOOR int32  `parquet:"name=date_oor, type=INT32, logicaltype=DATE"`
+			TsUTC   int64  `parquet:"name=ts_utc, type=INT64, logicaltype=TIMESTAMP, logicaltype.isadjustedtoutc=true, logicaltype.unit=MILLIS"`
+			TsLoc   int64  `parquet:"name=ts_loc, type=INT64, logicaltype=TIMESTAMP, logicaltype.isadjustedtoutc=false, logicaltype.unit=MILLIS"`
+			U32     uint32 `parquet:"name=u32, type=INT32, logicaltype=INTEGER, logicaltype.bitwidth=32, logicaltype.issigned=false"`
+			U64     uint64 `parquet:"name=u64, type=INT64, logicaltype=INTEGER, logicaltype.bitwidth=64, logicaltype.issigned=false"`
+			RawBin  []byte `parquet:"name=raw_bin, type=BYTE_ARRAY"`
+			Text    string `parquet:"name=text, type=BYTE_ARRAY, logicaltype=STRING"`
+		}
+		flba := make([]byte, 16)
+		binary.BigEndian.PutUint64(flba[8:], 1234567890123456)
+		in := row{
+			Dec32:   -999999999,
+			Dec64:   123456789012345678,
+			DecFLBA: flba,
+			DecBA:   []byte{0xfb, 0x2e}, // -1234 => -1.234
+			DateOOR: 2932897,            // year 10000 => renders as numeric day count
+			TsUTC:   1704067200123,
+			TsLoc:   1704067200123,
+			U32:     math.MaxUint32,
+			U64:     math.MaxUint64,
+			RawBin:  []byte{0xff, 0xfe, 0x00},
+			Text:    "hello",
+		}
+		var buf bytes.Buffer
+		pw, err := parquet.NewWriter[row](ctx, &buf)
+		require.NoError(t, err)
+		require.NoError(t, pw.Write(ctx, in))
+		require.NoError(t, pw.Close())
+
+		// Typed read preserves exact unsigned values and raw fields.
+		prTyped, err := parquet.NewReader[row](ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, prTyped.Close()) }()
+		gotTyped := make([]row, 1)
+		_, err = prTyped.Read(ctx, gotTyped)
+		require.NoError(t, err)
+		require.Equal(t, in, gotTyped[0])
+
+		// Inferred Reader[any] returns signed physical bits (-1 for MaxUint32/MaxUint64),
+		// while ConvertToJSONFriendly renders unsigned numbers, exact decimals, and out-of-range DATE day count.
+		prAny, err := parquet.NewReader[any](ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, prAny.Close()) }()
+		rows := make([]any, 1)
+		_, err = prAny.Read(ctx, rows)
+		require.NoError(t, err)
+		rv := reflect.ValueOf(rows[0])
+		require.Equal(t, int32(-1), rv.FieldByName("U32").Interface())
+		require.Equal(t, int64(-1), rv.FieldByName("U64").Interface())
+
+		jf, err := parquet.ConvertToJSONFriendly(rows[0], prAny.Schema())
+		require.NoError(t, err)
+		gotJSON, err := json.Marshal(jf)
+		require.NoError(t, err)
+		// Decode with UseNumber so high-precision decimals and MaxUint64 are checked exactly, not as float64.
+		dec := json.NewDecoder(bytes.NewReader(gotJSON))
+		dec.UseNumber()
+		var gotMap map[string]any
+		require.NoError(t, dec.Decode(&gotMap))
+		require.Equal(t, map[string]any{
+			"date_oor": json.Number("2932897"),
+			"dec32":    json.Number("-9999999.99"),
+			"dec64":    json.Number("12345678901234.5678"),
+			"dec_ba":   json.Number("-1.234"),
+			"dec_flba": json.Number("1234567890.123456"),
+			"raw_bin":  "//4A",
+			"text":     "hello",
+			"ts_loc":   "2024-01-01T00:00:00.123",
+			"ts_utc":   "2024-01-01T00:00:00.123Z",
+			"u32":      json.Number("4294967295"),
+			"u64":      json.Number("18446744073709551615"),
+		}, gotMap)
+	})
+
+	t.Run("variant_null_states_and_value_preservation", func(t *testing.T) {
+		type writeRow struct {
+			Opt *parquet.Variant `parquet:"name=opt, type=VARIANT"`
+		}
+		vNull, err := parquet.AnyToVariant(nil)
+		require.NoError(t, err)
+		vObj, err := parquet.AnyToVariant(map[string]any{"k": int64(1)})
+		require.NoError(t, err)
+		var buf bytes.Buffer
+		pw, err := parquet.NewWriter[writeRow](ctx, &buf)
+		require.NoError(t, err)
+		require.NoError(t, pw.Write(ctx, writeRow{Opt: nil}))    // absent
+		require.NoError(t, pw.Write(ctx, writeRow{Opt: &vNull})) // present VARIANT null (0x00)
+		require.NoError(t, pw.Write(ctx, writeRow{Opt: &vObj}))  // object value
+		require.NoError(t, pw.Close())
+
+		// Pointer *parquet.Variant preserves absent vs present encoded null.
+		prPtr, err := parquet.NewReader[writeRow](ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, prPtr.Close()) }()
+		gotPtr := make([]writeRow, 3)
+		_, err = prPtr.Read(ctx, gotPtr)
+		require.NoError(t, err)
+		require.Nil(t, gotPtr[0].Opt)
+		require.NotNil(t, gotPtr[1].Opt)
+		require.Equal(t, []byte{0x00}, gotPtr[1].Opt.Value)
+		require.Equal(t, vObj, *gotPtr[2].Opt)
+
+		// Non-pointer parquet.Variant reads absent as zero Variant{} and present null as encoded 0x00.
+		type valRow struct {
+			Opt parquet.Variant `parquet:"name=opt, type=VARIANT, repetitiontype=OPTIONAL"`
+		}
+		prVal, err := parquet.NewReader[valRow](ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, prVal.Close()) }()
+		gotVal := make([]valRow, 3)
+		_, err = prVal.Read(ctx, gotVal)
+		require.NoError(t, err)
+		require.Equal(t, parquet.Variant{}, gotVal[0].Opt)
+		require.Equal(t, []byte{0x00}, gotVal[1].Opt.Value)
+		require.Equal(t, vObj, gotVal[2].Opt)
+	})
 }
