@@ -81,16 +81,22 @@ func (pr *ParquetReader) ReadDictionaryPageValues(ctx context.Context, rgIndex, 
 	if column == nil || column.MetaData == nil {
 		return nil, fmt.Errorf("column %d metadata is nil", colIndex)
 	}
-	if !column.MetaData.IsSetDictionaryPageOffset() {
-		return nil, fmt.Errorf("column %d does not have a dictionary page", colIndex)
-	}
 
 	decryptor, err := pr.pageInspectionDecryptor(rg, column, int16(rgIndex), int16(colIndex))
 	if err != nil {
 		return nil, err
 	}
 
+	hasOffset := column.MetaData.IsSetDictionaryPageOffset()
 	offset := column.MetaData.GetDictionaryPageOffset()
+	if !hasOffset {
+		if column.MetaData.GetNumValues() == 0 && column.MetaData.GetTotalCompressedSize() == 0 {
+			return nil, noDictionaryPageError(colIndex)
+		}
+		// parquet-mr before 1.12 leaves dictionary_page_offset unset and points data_page_offset at the
+		// chunk's first page, so a dictionary page is looked for only there.
+		offset = column.MetaData.GetDataPageOffset()
+	}
 	_, chunkEnd, err := indexedChunkRange(column.MetaData)
 	if err != nil {
 		return nil, fmt.Errorf("read page header: %w", err)
@@ -107,6 +113,9 @@ func (pr *ParquetReader) ReadDictionaryPageValues(ctx context.Context, rgIndex, 
 		return nil, fmt.Errorf("read page header: %w", err)
 	}
 	if pageHeader.Type != format.PageType_DICTIONARY_PAGE {
+		if !hasOffset {
+			return nil, noDictionaryPageError(colIndex)
+		}
 		return nil, fmt.Errorf("expected dictionary page but got %v", pageHeader.Type)
 	}
 
@@ -131,6 +140,10 @@ func (pr *ParquetReader) ReadDictionaryPageValues(ctx context.Context, rgIndex, 
 		return nil, fmt.Errorf("decode dictionary page: %w", err)
 	}
 	return pr.inspectionValues(values, se)
+}
+
+func noDictionaryPageError(colIndex int) error {
+	return fmt.Errorf("column %d does not have a dictionary page", colIndex)
 }
 
 // pageInspectionDecryptor returns a PageDecryptor for an encrypted column, nil for plaintext,
