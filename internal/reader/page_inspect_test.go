@@ -3,6 +3,7 @@ package reader
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 	"github.com/parquet-tools/parquet-go/internal/pio"
 	"github.com/parquet-tools/parquet-go/internal/writer"
 )
@@ -85,6 +87,115 @@ func TestReadDictionaryPageValues(t *testing.T) {
 	pr.Footer.RowGroups[0].Columns[0].MetaData.DictionaryPageOffset = &offset
 	_, err = pr.ReadDictionaryPageValues(context.Background(), 0, 0)
 	require.ErrorContains(t, err, "read page header")
+}
+
+func TestReadDictionaryPageValuesWithoutDictionaryOffset(t *testing.T) {
+	t.Parallel()
+
+	type row struct {
+		Tag  string `parquet:"name=tag, type=BYTE_ARRAY, convertedtype=UTF8, encoding=RLE_DICTIONARY"`
+		Note string `parquet:"name=note, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN"`
+	}
+	const tagColumn, noteColumn = 0, 1
+	const noDictionary = "does not have a dictionary page"
+	key := []byte("0123456789abcdef")
+	encrypted := func(algorithm writer.EncryptionAlgorithm) []writer.WriterOption {
+		return []writer.WriterOption{
+			writer.WithEncryptionAlgorithm(algorithm),
+			writer.WithFooterKey(key),
+			writer.WithPlaintextFooter(true),
+			writer.WithColumnEncrypted(columnpath.Path{"tag"}),
+			writer.WithColumnEncrypted(columnpath.Path{"note"}),
+		}
+	}
+
+	// dictionary_page_offset is optional: without it, data_page_offset is where the chunk starts.
+	unsetOffset := func(md *format.ColumnMetaData) {
+		md.DataPageOffset, md.DictionaryPageOffset = md.GetDictionaryPageOffset(), nil
+	}
+	empty := func(md *format.ColumnMetaData) {
+		md.NumValues, md.TotalCompressedSize, md.TotalUncompressedSize = 0, 0, 0
+	}
+	unchanged := func(*format.ColumnMetaData) {}
+	tests := map[string]struct {
+		column int
+		change func(*format.ColumnMetaData)
+		errMsg string
+	}{
+		"offset set":             {tagColumn, unchanged, ""},
+		"offset unset":           {tagColumn, unsetOffset, ""},
+		"dictionary not found":   {tagColumn, func(md *format.ColumnMetaData) { md.DictionaryPageOffset = nil }, noDictionary},
+		"no dictionary":          {noteColumn, unchanged, noDictionary},
+		"no pages":               {noteColumn, empty, noDictionary},
+		"values without pages":   {noteColumn, func(md *format.ColumnMetaData) { md.TotalCompressedSize = 0 }, "invalid column chunk range"},
+		"offset at a data page":  {noteColumn, func(md *format.ColumnMetaData) { md.DictionaryPageOffset = &md.DataPageOffset }, "expected dictionary page"},
+		"first header cut short": {tagColumn, func(md *format.ColumnMetaData) { unsetOffset(md); md.TotalCompressedSize = 1 }, "read page header"},
+		"negative chunk size":    {noteColumn, func(md *format.ColumnMetaData) { md.TotalCompressedSize = -1 }, "invalid column chunk range"},
+	}
+
+	for fileName, file := range map[string]struct {
+		writerOptions []writer.WriterOption
+		readerOptions []ReaderOption
+	}{
+		"plaintext":   {},
+		"AES-GCM":     {encrypted(writer.EncryptionAESGCMV1), []ReaderOption{WithFooterKey(key)}},
+		"AES-GCM-CTR": {encrypted(writer.EncryptionAESGCMCTRV1), []ReaderOption{WithFooterKey(key)}},
+	} {
+		for _, version := range []int32{1, 2} {
+			var buf bytes.Buffer
+			options := append([]writer.WriterOption{writer.WithNP(1), writer.WithPageSize(64), writer.WithDataPageVersion(version)}, file.writerOptions...)
+			pw, err := writer.NewParquetWriter(t.Context(), &buf, new(row), options...)
+			require.NoError(t, err)
+			for i := range 60 {
+				require.NoError(t, pw.Write(t.Context(), row{Tag: fmt.Sprintf("tag-%d", i%3), Note: fmt.Sprintf("note-%d", i)}))
+			}
+			require.NoError(t, pw.WriteStop(t.Context()))
+			data := buf.Bytes()
+
+			if file.readerOptions != nil {
+				t.Run(fmt.Sprintf("%s/v%d/missing key", fileName, version), func(t *testing.T) {
+					t.Parallel()
+					pr, err := NewParquetReader(t.Context(), bytes.NewReader(data), int64(len(data)), new(row), WithNP(1))
+					require.NoError(t, err)
+					defer func() { require.NoError(t, pr.ReadStop(context.Background())) }()
+
+					// Only the encrypted page header tells whether there is a dictionary.
+					columns := pr.Footer.RowGroups[0].Columns
+					unsetOffset(columns[tagColumn].MetaData)
+					for _, column := range []int{tagColumn, noteColumn} {
+						_, err = pr.ReadDictionaryPageValues(t.Context(), 0, column)
+						require.ErrorIs(t, err, ErrColumnKeyRequired)
+					}
+					empty(columns[noteColumn].MetaData)
+					_, err = pr.ReadDictionaryPageValues(t.Context(), 0, noteColumn)
+					require.ErrorIs(t, err, ErrColumnKeyRequired)
+				})
+			}
+
+			for name, tt := range tests {
+				t.Run(fmt.Sprintf("%s/v%d/%s", fileName, version, name), func(t *testing.T) {
+					t.Parallel()
+					pr, err := NewParquetReader(t.Context(), bytes.NewReader(data), int64(len(data)), new(row), append([]ReaderOption{WithNP(1)}, file.readerOptions...)...)
+					require.NoError(t, err)
+					defer func() { require.NoError(t, pr.ReadStop(context.Background())) }()
+
+					columns := pr.Footer.RowGroups[0].Columns
+					require.True(t, columns[tagColumn].MetaData.IsSetDictionaryPageOffset())
+					require.Less(t, columns[tagColumn].MetaData.GetDictionaryPageOffset(), columns[tagColumn].MetaData.GetDataPageOffset())
+					require.False(t, columns[noteColumn].MetaData.IsSetDictionaryPageOffset())
+
+					tt.change(columns[tt.column].MetaData)
+					values, err := pr.ReadDictionaryPageValues(t.Context(), 0, tt.column)
+					if tt.errMsg != "" {
+						require.ErrorContains(t, err, tt.errMsg)
+						return
+					}
+					require.NoError(t, err)
+					require.Equal(t, []any{"tag-0", "tag-1", "tag-2"}, values)
+				})
+			}
+		}
+	}
 }
 
 func TestGetAllPageHeaders_AllPageTypes(t *testing.T) {
