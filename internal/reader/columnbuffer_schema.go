@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"errors"
 	"fmt"
 	"iter"
 	"slices"
@@ -223,9 +224,12 @@ func elementNames(elements []*format.SchemaElement) []string {
 	return names
 }
 
+// errNoChunkMetadata reports a column chunk the footer does not describe.
+var errNoChunkMetadata = errors.New("column chunk has no metadata")
+
 // locateChunk returns the position of file leaf leaf's chunk, or -1; without a file schema it matches stored paths instead.
 // A column-key chunk whose metadata is hidden is found too, and callers check hiddenChunk.
-func locateChunk(chunks []*format.ColumnChunk, rowGroup int64, file *schema.SchemaHandler, leaf int, matches func(path []string) bool) (int, error) {
+func locateChunk(chunks []*format.ColumnChunk, file *schema.SchemaHandler, leaf int, matches func(path []string) bool) (int, error) {
 	if file == nil {
 		for i, chunk := range chunks {
 			if chunk == nil {
@@ -243,13 +247,13 @@ func locateChunk(chunks []*format.ColumnChunk, rowGroup int64, file *schema.Sche
 	}
 	// Chunks follow the file's leaf order, so a corrupt stored path still finds its chunk.
 	if columns := len(schema.Leaves(file)); len(chunks) != columns {
-		return -1, fmt.Errorf("row group %d has %d column chunks for %d leaf columns", rowGroup, len(chunks), columns)
+		return -1, fmt.Errorf("row group has %d column chunks for %d leaf columns", len(chunks), columns)
 	}
 	if leaf < 0 {
 		return -1, nil
 	}
 	if chunks[leaf] == nil || (chunks[leaf].MetaData == nil && !hiddenChunk(chunks[leaf])) {
-		return -1, fmt.Errorf("row group %d column chunk %d has no metadata", rowGroup, leaf)
+		return -1, errNoChunkMetadata
 	}
 	return leaf, nil
 }
@@ -267,6 +271,14 @@ func hiddenChunkPath(chunk *format.ColumnChunk) []string {
 		return nil
 	}
 	return chunk.CryptoMetadata.ENCRYPTION_WITH_COLUMN_KEY.GetPathInSchema()
+}
+
+// checkSameFile rejects a chunk stored in another file, as in a _metadata summary: its pages, indexes and Bloom filter have offsets in that file, not in this one.
+func checkSameFile(chunk *format.ColumnChunk) error {
+	if path := chunk.GetFilePath(); path != "" {
+		return perr.Errorf(perr.ErrUnsupported, "external column chunk %q is not supported", path)
+	}
+	return nil
 }
 
 // validateFileLeaf rejects a file column whose declared parameters give its values no defined meaning, and notes one that allows only nulls.
@@ -291,7 +303,7 @@ func (cbt *ColumnBufferType) validateStandaloneColumn() error {
 	}
 	ordinal, err := cbt.chunkIndex(0)
 	if err != nil {
-		return fmt.Errorf("column %s: %w", columnDisplayName(requested, index), err)
+		return err
 	}
 	external := schema.ColumnPath(requested, index)
 	for i, elements := range schemaLeafPaths(cbt.Footer.Schema) {

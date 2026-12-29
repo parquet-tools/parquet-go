@@ -503,12 +503,13 @@ func TestCheckFixedWidthInconsistentFooter(t *testing.T) {
 		{Name: "num", Type: &int32Type},
 	}}}
 
-	require.NoError(t, pr.checkFixedWidth("code", 0, fixed, "abcd"))
-	require.ErrorContains(t, pr.checkFixedWidth("code", 0, fixed, "abc"), "does not match column length 4")
+	code := chunkRef{column: columnpath.Path{"code"}}
+	require.NoError(t, pr.checkFixedWidth(code, 0, fixed, "abcd"))
+	require.ErrorContains(t, pr.checkFixedWidth(code, 0, fixed, "abc"), "does not match column length 4")
 	// a row group naming a chunk the footer has no matching leaf for is malformed, not a width to skip
 	for _, ordinal := range []int{1, 2} {
-		err := pr.checkFixedWidth("other", ordinal, fixed, "abcd")
-		require.ErrorContains(t, err, "column [other]: chunk "+fmt.Sprint(ordinal)+" has no FIXED_LEN_BYTE_ARRAY leaf in the file schema")
+		err := pr.checkFixedWidth(chunkRef{column: columnpath.Path{"other"}, rowGroup: 3}, ordinal, fixed, "abcd")
+		require.ErrorContains(t, err, "column other, row group 3: chunk "+fmt.Sprint(ordinal)+" has no FIXED_LEN_BYTE_ARRAY leaf in the file schema")
 	}
 }
 

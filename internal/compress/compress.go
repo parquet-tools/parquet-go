@@ -19,7 +19,7 @@ const DefaultMaxDecompressedSize = 256 * 1024 * 1024
 const NoSizeLimit = -1
 
 // ErrDecompressedSizeExceeded is returned when decompressed data exceeds the configured limit.
-var ErrDecompressedSizeExceeded = errors.New("decompressed data size exceeds configured limit (see reader.WithMaxDecompressedSize)")
+var ErrDecompressedSizeExceeded = perr.Errorf(perr.ErrExternal, "decompressed data size exceeds configured limit (see reader.WithMaxDecompressedSize)")
 
 type outputSizeError struct {
 	output string
@@ -186,19 +186,19 @@ func (c *Compressor) UncompressWithExpectedSize(buf []byte, codec format.Compres
 	}
 
 	if expectedSize < 0 {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "negative expected decompressed size %d", expectedSize)
+		return nil, fmt.Errorf("negative expected decompressed size %d", expectedSize)
 	}
 	result, err := c.WithMaxDecompressedSize(expectedSize).Uncompress(buf, codec)
 	if err != nil {
 		var oversized *outputSizeError
 		if errors.As(err, &oversized) {
-			return nil, perr.Errorf(perr.ErrInvalidFile, "uncompress %v: %s exceeds declared page size %d", codec, oversized.output, expectedSize)
+			return nil, fmt.Errorf("uncompress %v: %s exceeds declared page size %d", codec, oversized.output, expectedSize)
 		}
 		return nil, fmt.Errorf("uncompress %v: %w", codec, err)
 	}
 
 	if int64(len(result)) != expectedSize {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "decompressed size %d does not match expected size %d", len(result), expectedSize)
+		return nil, fmt.Errorf("decompressed size %d does not match expected size %d", len(result), expectedSize)
 	}
 
 	return result, nil

@@ -937,7 +937,7 @@ func TestColumnKeyChunkWithoutAnyMetadata(t *testing.T) {
 	// With no metadata anywhere the chunk is corrupt, not hidden, so its key does not help.
 	_, err := NewParquetReader(context.Background(), bytes.NewReader(file), int64(len(file)), nil,
 		WithFooterKey(footerKey), WithColumnKey(columnpath.Path{"leaf"}, columnKey))
-	require.ErrorContains(t, err, "row group 0 column chunk 0 has no metadata")
+	require.ErrorContains(t, err, "column leaf, row group 0: column chunk has no metadata")
 	require.NotErrorIs(t, err, ErrColumnKeyRequired)
 }
 
@@ -1218,14 +1218,15 @@ func TestReadDictionaryPageValuesErrors(t *testing.T) {
 
 	t.Run("nil column metadata", func(t *testing.T) {
 		t.Parallel()
-		pr := &ParquetReader{Footer: &format.FileMetaData{RowGroups: []*format.RowGroup{{Columns: []*format.ColumnChunk{{}}}}}}
+		pr := &ParquetReader{r: bytes.NewReader(nil), Footer: &format.FileMetaData{RowGroups: []*format.RowGroup{{Columns: []*format.ColumnChunk{{}}}}}}
 		_, err := pr.ReadDictionaryPageValues(context.Background(), 0, 0)
-		require.ErrorContains(t, err, "metadata is nil")
+		require.ErrorContains(t, err, "column chunk has no metadata")
 	})
 
 	t.Run("no dictionary page", func(t *testing.T) {
 		t.Parallel()
 		pr := &ParquetReader{
+			r: bytes.NewReader(nil),
 			Footer: &format.FileMetaData{
 				RowGroups: []*format.RowGroup{
 					{Columns: []*format.ColumnChunk{{MetaData: &format.ColumnMetaData{Type: format.Type_INT32, PathInSchema: []string{"leaf"}, DataPageOffset: 8}}}},
@@ -1370,7 +1371,7 @@ func TestReadPageBodyErrors(t *testing.T) {
 		header := &format.PageHeader{CompressedPageSize: int32(len(body)), UncompressedPageSize: int32(len(body))}
 		header.Crc = common.ToPtr(int32(crc32.ChecksumIEEE(body)) + 1)
 		_, err := readPageBody(bytes.NewReader(body), 0, header, format.CompressionCodec_UNCOMPRESSED, layout.PageReadOptions{CRCMode: common.CRCAuto})
-		require.ErrorIs(t, err, perr.ErrInvalidFile)
+		require.ErrorIs(t, err, layout.ErrChecksum)
 		require.ErrorContains(t, err, "page CRC mismatch")
 	})
 
@@ -1392,7 +1393,7 @@ func TestReadPageBodyErrors(t *testing.T) {
 
 		header.Crc = common.ToPtr(int32(crc32.ChecksumIEEE(body)))
 		_, err = readPageBody(bytes.NewReader(encoded), 0, header, format.CompressionCodec_UNCOMPRESSED, opt)
-		require.ErrorIs(t, err, perr.ErrInvalidFile)
+		require.ErrorIs(t, err, layout.ErrChecksum)
 		require.ErrorContains(t, err, "page CRC mismatch")
 	})
 
@@ -1620,8 +1621,8 @@ func TestEncryptionHelperErrors(t *testing.T) {
 	require.NoError(t, (&ParquetReader{}).reconfigureDecryptorForBuffer(&ColumnBufferType{}))
 	require.NoError(t, (&ParquetReader{Footer: &format.FileMetaData{}}).reconfigureDecryptorForBuffer(&ColumnBufferType{RowGroupIndex: 1}))
 
-	require.NoError(t, (&ParquetReader{}).decryptEncryptedColumnMetadata())
-	require.NoError(t, (&ParquetReader{Footer: &format.FileMetaData{RowGroups: []*format.RowGroup{nil}}}).decryptEncryptedColumnMetadata())
+	require.NoError(t, (&ParquetReader{}).decryptEncryptedColumnMetadata(nil))
+	require.NoError(t, (&ParquetReader{Footer: &format.FileMetaData{RowGroups: []*format.RowGroup{nil}}}).decryptEncryptedColumnMetadata(nil))
 }
 
 func TestOptionalKeyResolutionHelpers(t *testing.T) {
@@ -1769,14 +1770,11 @@ func TestReadBloomFilterForColumnErrors(t *testing.T) {
 	t.Parallel()
 
 	pr := &ParquetReader{}
-	_, err := pr.readBloomFilterForColumn(0, 0, nil, nil)
-	require.ErrorContains(t, err, "column metadata is nil")
-
 	chunk := &format.ColumnChunk{
 		MetaData:       &format.ColumnMetaData{},
 		CryptoMetadata: &format.ColumnCryptoMetaData{ENCRYPTION_WITH_FOOTER_KEY: format.NewEncryptionWithFooterKey()},
 	}
-	_, err = pr.readBloomFilterForColumn(0, 0, nil, chunk)
+	_, err := pr.readBloomFilterForColumn(0, 0, nil, chunk)
 	require.ErrorContains(t, err, "encrypted bloom filter missing file encryption algorithm")
 
 	pr.Footer = &format.FileMetaData{EncryptionAlgorithm: encryptionAlgorithm([]byte("prefix"), []byte("file-unique"))}
@@ -1784,9 +1782,6 @@ func TestReadBloomFilterForColumnErrors(t *testing.T) {
 	require.ErrorContains(t, err, "decryption key required")
 
 	// The size-only path resolves the same location and reports the same errors.
-	_, err = pr.readBloomFilterSizeForColumn(0, 0, nil, nil)
-	require.ErrorContains(t, err, "column metadata is nil")
-
 	_, err = pr.readBloomFilterSizeForColumn(0, 0, nil, chunk)
 	require.ErrorContains(t, err, "decryption key required")
 }

@@ -3,10 +3,11 @@ package reader
 import (
 	"reflect"
 
-	"github.com/parquet-tools/parquet-go/internal/types"
-
 	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
+	"github.com/parquet-tools/parquet-go/internal/types"
 )
 
 // inferredType returns the Go type of the whole row.
@@ -48,6 +49,7 @@ func (pr *ParquetReader) inspectionValue(v any) any {
 	return v
 }
 
+// inspectionValues converts values for callers of the page and column readers; it fails only on text that is not UTF-8.
 func (pr *ParquetReader) inspectionValues(values []any, se *format.SchemaElement) ([]any, error) {
 	if pr.enforceUTF8 {
 		if err := types.ValidateTextValues(se, values); err != nil {
@@ -75,7 +77,8 @@ func (pr *ParquetReader) validateBoundsUTF8(se *format.SchemaElement, stats *for
 // DecodeStatisticsMinMax decodes bounds using the reader's text and byte-slice options.
 func (pr *ParquetReader) DecodeStatisticsMinMax(se *format.SchemaElement, stats *format.Statistics) (min, max any, err error) {
 	if err := pr.validateBoundsUTF8(se, stats); err != nil {
-		return nil, nil, err
+		// The element holds only the last name of the column's path.
+		return nil, nil, &perr.TextError{Column: columnpath.Path{se.GetName()}, Err: err}
 	}
 	min, max, err = schema.DecodeStatisticsMinMax(se, stats)
 	return pr.inspectionValue(min), pr.inspectionValue(max), err

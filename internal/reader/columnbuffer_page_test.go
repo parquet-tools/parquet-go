@@ -305,6 +305,6 @@ func TestReadV1BitPackedLevels(t *testing.T) {
 		defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
 
 		got := make([]row, 1)
-		require.ErrorContains(t, pr.Read(ctx, &got), "unsupported level encoding: PLAIN")
+		require.ErrorContains(t, pr.Read(ctx, &got), "invalid level encoding: PLAIN")
 	})
 }

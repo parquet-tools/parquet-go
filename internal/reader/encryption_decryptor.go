@@ -115,7 +115,7 @@ func (pr *ParquetReader) reconfigureOptionalDecryptorForBuffer(cbt *ColumnBuffer
 
 func (pr *ParquetReader) footerAADParts(algorithm *format.EncryptionAlgorithm) ([]byte, []byte, error) {
 	if algorithm == nil {
-		return nil, nil, perr.Errorf(perr.ErrInvalidFile, "missing encryption algorithm")
+		return nil, nil, fmt.Errorf("missing encryption algorithm")
 	}
 	if algorithm.IsSetAES_GCM_V1() {
 		return pr.aadParts(algorithm.GetAES_GCM_V1().GetAadPrefix(), algorithm.GetAES_GCM_V1().GetAadFileUnique(), algorithm.GetAES_GCM_V1().GetSupplyAadPrefix())

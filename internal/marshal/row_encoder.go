@@ -99,7 +99,7 @@ func (re *RowEncoder) finishRow(prevBytes int64) error {
 	for _, i := range re.textColumns {
 		if err := types.ValidateTextValues(re.leafNodes[i].elem, re.tables[i].Values[re.marks[i]:]); err != nil {
 			re.rollback(prevBytes)
-			return err
+			return fmt.Errorf("column [%s]: %w", re.leafNodes[i].elem.Name, err)
 		}
 	}
 	if len(re.tables) == 0 {

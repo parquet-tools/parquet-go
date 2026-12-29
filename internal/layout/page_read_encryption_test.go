@@ -210,7 +210,7 @@ func TestEncryptedPageCRC(t *testing.T) {
 							require.NoError(t, err)
 							return
 						}
-						require.ErrorIs(t, err, perr.ErrInvalidFile)
+						require.ErrorIs(t, err, ErrChecksum)
 						require.ErrorContains(t, err, tc.errMsg)
 					})
 				}
@@ -378,11 +378,11 @@ func TestDecryptPageHeaderInvalid(t *testing.T) {
 	for name, tt := range map[string]struct {
 		plain   []byte
 		key     []byte
-		want    error
+		want    error // nil if the file is at fault, not the key
 		wantErr string
 	}{
-		"malformed header":      {bytes.Repeat([]byte{0xFF}, 16), key, perr.ErrInvalidFile, "decode decrypted page header"},
-		"unsupported page type": {index, key, perr.ErrInvalidFile, "unsupported encrypted page type: INDEX_PAGE"},
+		"malformed header":      {bytes.Repeat([]byte{0xFF}, 16), key, nil, "decode decrypted page header"},
+		"unsupported page type": {index, key, nil, "unsupported encrypted page type: INDEX_PAGE"},
 		"wrong key":             {index, []byte("fedcba9876543210"), perr.ErrDecryption, "decrypt page header"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -391,9 +391,8 @@ func TestDecryptPageHeaderInvalid(t *testing.T) {
 			_, err := DecryptPageHeader(context.Background(), module[4:], &PageDecryptor{
 				Algorithm: PageEncryptionAESGCM, Key: key, AADPrefix: prefix, AADFileUnique: unique,
 			})
-			require.ErrorIs(t, err, tt.want)
 			require.ErrorContains(t, err, tt.wantErr)
-			require.Equal(t, tt.want == perr.ErrInvalidFile, errors.Is(err, perr.ErrInvalidFile))
+			require.Equal(t, tt.want != nil, errors.Is(err, perr.ErrDecryption))
 		})
 	}
 }

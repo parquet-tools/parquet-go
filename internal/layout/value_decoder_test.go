@@ -117,7 +117,7 @@ func TestValueDecoderInvalid(t *testing.T) {
 		typ    format.Type
 		errMsg string
 	}{
-		{format.Encoding(-1), format.Type_INT32, "unknown Encoding method: <UNSET>"},
+		{format.Encoding(-1), format.Type_INT32, "unsupported encoding -1"},
 		{format.Encoding_DELTA_BINARY_PACKED, format.Type_FLOAT, "DELTA_BINARY_PACKED requires INT32 or INT64, not FLOAT"},
 		{format.Encoding_BYTE_STREAM_SPLIT, format.Type_BOOLEAN, "BYTE_STREAM_SPLIT requires FLOAT, DOUBLE, INT32, INT64 or FIXED_LEN_BYTE_ARRAY, not BOOLEAN"},
 		{format.Encoding_RLE, format.Type_FLOAT, "RLE requires BOOLEAN, INT32 or INT64, not FLOAT"},

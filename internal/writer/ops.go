@@ -55,7 +55,7 @@ func (pw *ParquetWriter) WriteStop(ctx context.Context) (retErr error) {
 		return err
 	}
 	if pw.SchemaHandler == nil {
-		return perr.Errorf(perr.ErrInvalidFile, "writer schema is not initialized")
+		return perr.Errorf(perr.ErrInvalidOption, "writer schema is not initialized")
 	}
 	pw.stopped = true
 	// Until the tail magic is written, a panic the caller recovers from leaves this for the next WriteStop.

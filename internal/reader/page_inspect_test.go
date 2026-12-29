@@ -86,7 +86,7 @@ func TestReadDictionaryPageValues(t *testing.T) {
 	offset := int64(-1)
 	pr.Footer.RowGroups[0].Columns[0].MetaData.DictionaryPageOffset = &offset
 	_, err = pr.ReadDictionaryPageValues(context.Background(), 0, 0)
-	require.ErrorContains(t, err, "read page header")
+	require.ErrorContains(t, err, "invalid column chunk range")
 }
 
 func TestReadDictionaryPageValuesWithoutDictionaryOffset(t *testing.T) {
@@ -97,7 +97,7 @@ func TestReadDictionaryPageValuesWithoutDictionaryOffset(t *testing.T) {
 		Note string `parquet:"name=note, type=BYTE_ARRAY, convertedtype=UTF8, encoding=PLAIN"`
 	}
 	const tagColumn, noteColumn = 0, 1
-	const noDictionary = "does not have a dictionary page"
+	const noDictionary = "row group 0 does not have a dictionary page"
 	key := []byte("0123456789abcdef")
 	encrypted := func(algorithm writer.EncryptionAlgorithm) []writer.WriterOption {
 		return []writer.WriterOption{

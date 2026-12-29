@@ -6,6 +6,7 @@ import (
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
@@ -109,7 +110,7 @@ func identifyVariants(sh *schema.SchemaHandler, tables []*layout.Table) ([]*vari
 	for _, index := range variants {
 		a, err := newVariantAssembler(index, schema.VariantInfo(sh, index), tables, sh)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, &perr.VariantError{Column: schema.ColumnPath(sh, index), Err: err}
 		}
 		if a != nil {
 			assemblers = append(assemblers, a)
@@ -233,7 +234,7 @@ func Unmarshal(tables []*layout.Table, bgn, end int, dstInterface any, schemaHan
 	for _, a := range variantAssemblers {
 		table, err := a.assembleTable(tableBgn, tableEnd)
 		if err != nil {
-			return fmt.Errorf("reconstruct %s: %w", schema.Display(schemaHandler, a.index), err)
+			return &perr.VariantError{Column: schema.ColumnPath(schemaHandler, a.index), Err: err}
 		}
 		if err := state.processTable(root, a.index, table, 0, len(table.Values)); err != nil {
 			return err

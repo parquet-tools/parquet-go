@@ -8,7 +8,6 @@ import (
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/layout"
-	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 // Offset-index skips trust FirstRowIndex, as other readers do: checking it means reading the skipped
@@ -79,9 +78,6 @@ func (cbt *ColumnBufferType) skipWithOffsetIndex(num int64) (int64, bool, error)
 }
 
 func validateIndexedSkipTarget(meta *format.ColumnMetaData, index *format.OffsetIndex, rowCount, targetRow int64) (indexedSkipTarget, error) {
-	if meta == nil {
-		return indexedSkipTarget{}, fmt.Errorf("column metadata is nil")
-	}
 	locations := index.GetPageLocations()
 	if len(locations) == 0 {
 		return indexedSkipTarget{}, fmt.Errorf("offset index has no page locations")
@@ -118,7 +114,7 @@ func indexedChunkRange(meta *format.ColumnMetaData) (int64, int64, error) {
 	}
 	chunkSize := meta.GetTotalCompressedSize()
 	if chunkStart < 0 || chunkSize <= 0 || chunkStart > int64(^uint64(0)>>1)-chunkSize {
-		return 0, 0, perr.Errorf(perr.ErrInvalidFile, "invalid column chunk range: offset=%d size=%d", chunkStart, chunkSize)
+		return 0, 0, fmt.Errorf("invalid column chunk range: offset=%d size=%d", chunkStart, chunkSize)
 	}
 	return chunkStart, chunkStart + chunkSize, nil
 }
@@ -176,7 +172,7 @@ func (cbt *ColumnBufferType) seekToIndexedPage(target indexedSkipTarget, loadDic
 			return err
 		}
 	}
-	transport, err := cbt.newIndexedTransport(target.offset, target.chunkEnd-target.offset, true)
+	source, transport, err := cbt.newIndexedTransport(target.offset, target.chunkEnd-target.offset, true)
 	if err != nil {
 		return err
 	}
@@ -189,7 +185,7 @@ func (cbt *ColumnBufferType) seekToIndexedPage(target indexedSkipTarget, loadDic
 	if cbt.ThriftReader != nil {
 		_ = cbt.ThriftReader.Close()
 	}
-	cbt.ThriftReader = transport
+	cbt.source, cbt.ThriftReader = source, transport
 	cbt.DictPage = dictionary
 	cbt.pendingPage = nil
 	cbt.discardRowContinuation = false
@@ -202,14 +198,24 @@ func (cbt *ColumnBufferType) readIndexedDictionary() (*layout.Page, error) {
 	dictionaryOffset := cbt.ChunkHeader.MetaData.GetDictionaryPageOffset()
 	dataOffset := cbt.ChunkHeader.MetaData.GetDataPageOffset()
 	if dictionaryOffset < 0 || dictionaryOffset >= dataOffset {
-		return nil, fmt.Errorf("invalid dictionary page offset %d for data page offset %d", dictionaryOffset, dataOffset)
+		return nil, cbt.chunkError(fmt.Errorf("invalid dictionary page offset %d for data page offset %d", dictionaryOffset, dataOffset))
 	}
-	transport, err := cbt.newIndexedTransport(dictionaryOffset, dataOffset-dictionaryOffset, false)
+	page, err := cbt.readDictionaryAt(dictionaryOffset, dataOffset-dictionaryOffset)
+	if err != nil {
+		return nil, cbt.chunkRef().pageError(dictionaryOffset, err)
+	}
+	return page, nil
+}
+
+// readDictionaryAt reads the dictionary page in the size bytes at offset without moving the cursor.
+func (cbt *ColumnBufferType) readDictionaryAt(offset, size int64) (*layout.Page, error) {
+	_, transport, err := cbt.newIndexedTransport(offset, size, false)
 	if err != nil {
 		return nil, fmt.Errorf("prepare dictionary page: %w", err)
 	}
 	defer func() { _ = transport.Close() }()
 	options := cbt.PageReadOptions
+	options.StartPage = nil
 	if options.Decryptor != nil {
 		decryptor := *options.Decryptor
 		decryptor.PageOrdinal, decryptor.PastDictionary = 0, false
@@ -217,29 +223,29 @@ func (cbt *ColumnBufferType) readIndexedDictionary() (*layout.Page, error) {
 	}
 	page, err := layout.ReadPageRawData(transport, cbt.SchemaHandler, cbt.index, cbt.readMetaData(), &options)
 	if err != nil {
-		return nil, fmt.Errorf("read dictionary page: %w", pageError(err))
+		return nil, fmt.Errorf("read dictionary page: %w", err)
 	}
 	if page.Header.GetType() != format.PageType_DICTIONARY_PAGE {
-		return nil, fmt.Errorf("page at dictionary offset %d has type %v", dictionaryOffset, page.Header.GetType())
+		return nil, fmt.Errorf("expected dictionary page but got %v", page.Header.GetType())
 	}
 	if _, _, err := page.GetRLDLFromRawData(cbt.SchemaHandler); err != nil {
-		return nil, fmt.Errorf("read dictionary levels: %w", pageError(err))
+		return nil, fmt.Errorf("read dictionary levels: %w", err)
 	}
 	if err := page.GetValueFromRawData(); err != nil {
-		return nil, fmt.Errorf("decode dictionary page: %w", pageError(err))
+		return nil, fmt.Errorf("decode dictionary page: %w", err)
 	}
 	return page, nil
 }
 
-func (cbt *ColumnBufferType) newIndexedTransport(offset, remaining int64, endsChunk bool) (*thrift.TBufferedTransport, error) {
+func (cbt *ColumnBufferType) newIndexedTransport(offset, remaining int64, endsChunk bool) (*columnBufferReader, *thrift.TBufferedTransport, error) {
 	if err := cbt.context().Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if offset < 0 {
-		return nil, fmt.Errorf("negative offset %d", offset)
+		return nil, nil, fmt.Errorf("negative offset %d", offset)
 	}
-	stream := thrift.NewStreamTransportR(&columnBufferReader{buffer: cbt, offset: offset, remaining: remaining, endsChunk: endsChunk})
-	return thrift.NewTBufferedTransport(stream, 4096), nil
+	source := &columnBufferReader{buffer: cbt, offset: offset, remaining: remaining, endsChunk: endsChunk}
+	return source, newThriftReader(source), nil
 }
 
 func (cbt *ColumnBufferType) ensureIndexedDictionary() error {

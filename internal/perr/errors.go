@@ -4,13 +4,10 @@ package perr
 import (
 	"errors"
 	"fmt"
-	"strings"
-
-	"github.com/parquet-tools/parquet-go/internal/columnpath"
 )
 
 var (
-	// ErrInvalidFile indicates a malformed, truncated, or corrupt Parquet file or page.
+	// ErrInvalidFile indicates a malformed, truncated, or corrupt Parquet file or page. Only the format error types match it; see [FileError].
 	ErrInvalidFile = errors.New("invalid parquet file")
 
 	// ErrUnsupported indicates a Parquet feature, encoding, codec, or operation that is not supported.
@@ -36,6 +33,9 @@ var (
 
 	// ErrIncompleteFile indicates a write or flush to the underlying output failed and the resulting file is incomplete.
 	ErrIncompleteFile = errors.New("file is incomplete after write error")
+
+	// ErrExternal marks a failure from outside the file, so that it is not reported as [ErrInvalidFile]: of the source, a key retriever, or a configured size limit.
+	ErrExternal = errors.New("failure outside the parquet file")
 )
 
 // RowError reports a row rejected during Write along with its zero-based position.
@@ -50,43 +50,6 @@ func (e *RowError) Error() string {
 
 func (e *RowError) Unwrap() error {
 	return e.Err
-}
-
-// UnknownValueError reports columns the file marks UNKNOWN, which allows only nulls, but that hold values.
-// The call that returns it also returns everything it read, with those values as stored. It matches [ErrInvalidFile].
-type UnknownValueError struct {
-	// Columns are the paths of all such columns read, as the reader's schema names them.
-	Columns []columnpath.Path
-}
-
-func (e *UnknownValueError) Error() string {
-	names := make([]string, len(e.Columns))
-	for i, column := range e.Columns {
-		names[i] = column.String()
-	}
-	if len(names) > 1 {
-		return fmt.Sprintf("columns %s: values stored in UNKNOWN columns, which allow only nulls", strings.Join(names, ", "))
-	}
-	return fmt.Sprintf("column %s: values stored in an UNKNOWN column, which allows only nulls", strings.Join(names, ", "))
-}
-
-func (e *UnknownValueError) Unwrap() error {
-	return ErrInvalidFile
-}
-
-// ColumnTypeError reports a file column whose declared type the format rules out, so its values have no defined meaning.
-// The other columns can still be read by leaving it out. It matches [ErrInvalidFile].
-type ColumnTypeError struct {
-	Column columnpath.Path // as the reader's schema names it
-	Err    error           // what is wrong with the type
-}
-
-func (e *ColumnTypeError) Error() string {
-	return fmt.Sprintf("column %s: %v", e.Column, e.Err)
-}
-
-func (e *ColumnTypeError) Unwrap() []error {
-	return []error{ErrInvalidFile, e.Err}
 }
 
 type taggedError struct {

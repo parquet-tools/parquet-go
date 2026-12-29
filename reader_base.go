@@ -86,32 +86,32 @@ func (b *baseReader) RowGroupSortingColumns(rowGroupIndex int32) ([]*format.Sort
 	return b.pr.RowGroupSortingColumns(int(rowGroupIndex))
 }
 
-// ReadColumnIndex skips absent or unusable indexes and reports malformed text bounds with WithEnforceUTF8(true).
+// ReadColumnIndex reads the ColumnIndex for a row group and column chunk, returning (nil, nil) if absent or unusable. It returns an [IndexError] if the index cannot be decoded or, with WithEnforceUTF8(true), has malformed text bounds.
 func (b *baseReader) ReadColumnIndex(ctx context.Context, rowGroupIndex, columnChunkIndex int32) (*format.ColumnIndex, error) {
 	return b.pr.ReadColumnIndex(ctx, int(rowGroupIndex), int(columnChunkIndex))
 }
 
-// ReadOffsetIndex reads the OffsetIndex for a row group and column chunk, returning (nil, nil) if absent.
+// ReadOffsetIndex reads the OffsetIndex for a row group and column chunk, returning (nil, nil) if absent and an [IndexError] if it cannot be decoded.
 func (b *baseReader) ReadOffsetIndex(ctx context.Context, rowGroupIndex, columnChunkIndex int32) (*format.OffsetIndex, error) {
 	return b.pr.ReadOffsetIndex(ctx, int(rowGroupIndex), int(columnChunkIndex))
 }
 
-// BloomFilterCheck tests whether value might exist in the Bloom filter of the leaf column at index in Schema() for rowGroupIndex.
+// BloomFilterCheck tests whether value might exist in the Bloom filter of the leaf column at index in Schema() for rowGroupIndex. It returns an [IndexError] if the filter is broken.
 func (b *baseReader) BloomFilterCheck(ctx context.Context, rowGroupIndex, index int32, value any) (bool, error) {
 	return b.pr.BloomFilterCheck(ctx, int(rowGroupIndex), index, value)
 }
 
-// BloomFilterSize returns the Bloom filter bitset byte length of the leaf column at index in Schema() in rowGroupIndex.
+// BloomFilterSize returns the Bloom filter bitset byte length of the leaf column at index in Schema() in rowGroupIndex. It returns an [IndexError] if the filter is broken.
 func (b *baseReader) BloomFilterSize(ctx context.Context, rowGroupIndex, index int32) (int32, error) {
 	return b.pr.BloomFilterSize(ctx, int(rowGroupIndex), index)
 }
 
-// DecodeStatisticsMinMax decodes column statistics min/max values using the reader's byte-slice setting.
+// DecodeStatisticsMinMax decodes column statistics min/max values using the reader's byte-slice setting. With WithEnforceUTF8(true), it returns a [TextError] for malformed text bounds, whose Column has only the name in se.
 func (b *baseReader) DecodeStatisticsMinMax(se *format.SchemaElement, stats *format.Statistics) (minVal, maxVal any, err error) {
 	return b.pr.DecodeStatisticsMinMax(se, stats)
 }
 
-// GetAllPageHeaders returns all page headers in the specified column chunk. If the chunk is broken, it returns the headers it could read, as stored, with an error matching ErrInvalidFile.
+// GetAllPageHeaders returns all page headers in the specified column chunk. If the chunk is broken, it returns the headers it could read, as stored, with a [ColumnChunkError] or [PageError].
 func (b *baseReader) GetAllPageHeaders(ctx context.Context, rowGroupIndex, columnChunkIndex int32) ([]PageHeaderInfo, error) {
 	infos, err := b.pr.GetAllPageHeaders(ctx, int(rowGroupIndex), int(columnChunkIndex))
 	if err != nil && len(infos) == 0 {
@@ -124,7 +124,7 @@ func (b *baseReader) GetAllPageHeaders(ctx context.Context, rowGroupIndex, colum
 	return out, err
 }
 
-// GetFirstDataPageHeader returns the first data page header in the specified column chunk. If the chunk is broken, it returns that header, as stored, with an error matching ErrInvalidFile, or nil if it could not read it.
+// GetFirstDataPageHeader returns the first data page header in the specified column chunk. If the chunk is broken, it returns that header, as stored, or nil if it could not read it, with a [ColumnChunkError] or [PageError].
 func (b *baseReader) GetFirstDataPageHeader(ctx context.Context, rowGroupIndex, columnChunkIndex int32) (*PageHeaderInfo, error) {
 	info, err := b.pr.GetFirstDataPageHeader(ctx, int(rowGroupIndex), int(columnChunkIndex))
 	if info == nil {
@@ -134,7 +134,7 @@ func (b *baseReader) GetFirstDataPageHeader(ctx context.Context, rowGroupIndex, 
 	return &out, err
 }
 
-// ReadDictionaryPageValues reads and decodes dictionary values for the specified column chunk, returning an error if the chunk has no dictionary page.
+// ReadDictionaryPageValues reads and decodes dictionary values for the specified column chunk, returning an error if the chunk has no dictionary page. As a chunk need not have one, that error does not match ErrInvalidFile. A broken chunk gives a [ColumnChunkError], [PageError] or [ChecksumError], and malformed text with WithEnforceUTF8(true) a [TextError].
 func (b *baseReader) ReadDictionaryPageValues(ctx context.Context, rowGroupIndex, columnChunkIndex int32) ([]any, error) {
 	return b.pr.ReadDictionaryPageValues(ctx, int(rowGroupIndex), int(columnChunkIndex))
 }

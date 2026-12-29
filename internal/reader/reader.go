@@ -157,7 +157,7 @@ func NewParquetReader(ctx context.Context, r io.ReaderAt, size int64, obj any, o
 		return nil, fmt.Errorf("init coalesced reader: %w", err)
 	}
 	if err := res.ReadFooter(ctx); err != nil {
-		return nil, fmt.Errorf("read footer: %w", err)
+		return nil, err
 	}
 	res.ColumnBuffers = make(map[int]*ColumnBufferType)
 
@@ -287,7 +287,7 @@ func (pr *ParquetReader) newColumnBuffer(leaf int) (*ColumnBufferType, error) {
 	cb.prefetchRowGroup = cb.RowGroupIndex - 1
 	if err := pr.reconfigureOptionalDecryptorForBuffer(cb); err != nil {
 		closeColumnBuffer(cb)
-		return nil, fmt.Errorf("configure decryptor for %s: %w", pr.leafName(leaf), err)
+		return nil, cb.withColumn(cb.chunkError(fmt.Errorf("configure decryptor: %w", err)))
 	}
 	return cb, nil
 }

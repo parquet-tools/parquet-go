@@ -23,9 +23,24 @@ const DefaultMaxPageSize = 256 * 1024 * 1024
 // NoSizeLimit disables a page read size limit in PageReadOptions; it is unsafe for untrusted files.
 const NoSizeLimit = compress.NoSizeLimit
 
+// ErrChecksum marks a page that does not match its CRC, or has none where the reader requires one.
+var ErrChecksum = errors.New("page checksum mismatch")
+
 // PageSizeError reports a page over the stored size limit and names the option that sets it.
 func PageSizeError(size, limit int64) error {
-	return fmt.Errorf("page size %d exceeds limit %d (see reader.WithMaxPageSize)", size, limit)
+	return perr.Errorf(perr.ErrExternal, "page size %d exceeds limit %d (see reader.WithMaxPageSize)", size, limit)
+}
+
+// CheckPageSize rejects a page whose stored size is negative or over limit.
+func CheckPageSize(pageHeader *format.PageHeader, limit int64) error {
+	size := int64(pageHeader.GetCompressedPageSize())
+	if size < 0 {
+		return fmt.Errorf("negative compressed page size %d", size)
+	}
+	if size > limit {
+		return PageSizeError(size, limit)
+	}
+	return nil
 }
 
 // ReadPageModule reads an encrypted page module, reporting an oversized one with PageSizeError.
@@ -44,16 +59,15 @@ func CheckPageCRC(pageHeader *format.PageHeader, mode common.CRCMode, stored ...
 
 func checkPageCRCSum(pageHeader *format.PageHeader, mode common.CRCMode, sum func() uint32) error {
 	if err := common.ValidatePageCRCSum(pageHeader.IsSetCrc(), pageHeader.GetCrc(), mode, sum); err != nil {
-		return perr.Errorf(perr.ErrInvalidFile, "CRC validation failed: %w", err)
+		return perr.Errorf(ErrChecksum, "CRC validation failed: %w", err)
 	}
 	return nil
 }
 
 // skipPageBody discards an unencrypted page's stored bytes, checking their CRC. It never holds them, so no size limit applies.
 func skipPageBody(r io.Reader, pageHeader *format.PageHeader, mode common.CRCMode) error {
-	size := int64(pageHeader.GetCompressedPageSize())
-	if size < 0 {
-		return perr.Errorf(perr.ErrInvalidFile, "negative compressed page size %d", size)
+	if err := CheckPageSize(pageHeader, math.MaxInt64); err != nil {
+		return err
 	}
 	body := io.Discard
 	var sum func() uint32 // stays nil when there is no CRC to check, and is then never called
@@ -61,7 +75,7 @@ func skipPageBody(r io.Reader, pageHeader *format.PageHeader, mode common.CRCMod
 		hash := crc32.NewIEEE()
 		body, sum = hash, hash.Sum32
 	}
-	if _, err := io.CopyN(body, r, size); err != nil {
+	if _, err := io.CopyN(body, r, int64(pageHeader.GetCompressedPageSize())); err != nil {
 		if errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF
 		}
@@ -80,7 +94,7 @@ func (opts *PageReadOptions) Validate() error {
 		size int64
 	}{{"MaxPageSize", opts.MaxPageSize}, {"MaxDecodedBatchBytes", opts.MaxDecodedBatchBytes}} {
 		if limit.size < NoSizeLimit {
-			return fmt.Errorf("%s: value must be positive, 0 or -1, got %d", limit.name, limit.size)
+			return perr.Errorf(perr.ErrInvalidOption, "%s: value must be positive, 0 or -1, got %d", limit.name, limit.size)
 		}
 	}
 	return nil

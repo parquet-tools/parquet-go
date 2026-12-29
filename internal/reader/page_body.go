@@ -17,9 +17,8 @@ func decodeDictionaryPage(data []byte, pageHeader *format.PageHeader, physicalTy
 		return nil, fmt.Errorf("missing dictionary page header")
 	}
 
-	// Dictionary pages typically use PLAIN or PLAIN_DICTIONARY encoding
-	if dictHeader.Encoding != format.Encoding_PLAIN && dictHeader.Encoding != format.Encoding_PLAIN_DICTIONARY {
-		return nil, fmt.Errorf("unsupported encoding for dictionary: %v", dictHeader.Encoding)
+	if err := layout.CheckDictionaryEncoding(dictHeader); err != nil {
+		return nil, err
 	}
 
 	numValues := dictHeader.NumValues
@@ -61,7 +60,7 @@ func readPageBody(pFile io.ReadSeeker, dataOffset int64, pageHeader *format.Page
 	opt.MaxPageSize = layout.ResolveSizeLimit(opt.MaxPageSize, layout.DefaultMaxPageSize)
 	var compressedData []byte
 	if opt.Decryptor == nil {
-		if err := checkCompressedPageSize(pageHeader, opt.MaxPageSize); err != nil {
+		if err := layout.CheckPageSize(pageHeader, opt.MaxPageSize); err != nil {
 			return nil, err
 		}
 		compressedData = make([]byte, pageHeader.CompressedPageSize)

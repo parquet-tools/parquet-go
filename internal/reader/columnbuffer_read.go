@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/apache/thrift/lib/go/thrift"
+
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/layout"
 	"github.com/parquet-tools/parquet-go/internal/perr"
@@ -77,7 +79,7 @@ func (cbt *ColumnBufferType) appendNullChunk() error {
 	// row count need not relate to file size.
 	const syntheticNullRowBytes int64 = 24
 	if numRows > maxAllocation/syntheticNullRowBytes {
-		return fmt.Errorf("read page: synthetic null row count %d exceeds allocation limit %d",
+		return perr.Errorf(perr.ErrExternal, "read page: synthetic null row count %d exceeds allocation limit %d",
 			numRows, maxAllocation)
 	}
 	if cbt.DataTable == nil {
@@ -111,15 +113,9 @@ func (cbt *ColumnBufferType) currentRowGroupNumRows() int64 {
 // errColumnExhausted signals that no more row groups remain for the column.
 var errColumnExhausted = errors.New("column exhausted")
 
-// pageError preserves decoder diagnostics when an expected part of a page is missing.
-func pageError(err error) error {
-	if errors.Is(err, io.ErrUnexpectedEOF) {
-		return perr.Wrap(perr.ErrInvalidFile, err)
-	}
-	if errors.Is(err, io.EOF) {
-		return perr.Errorf(perr.ErrInvalidFile, "%v: %w", err, io.ErrUnexpectedEOF)
-	}
-	return err
+// newThriftReader buffers source once. NewStreamTransportR would add a buffer below that one, and startPage could not tell what it holds.
+func newThriftReader(source *columnBufferReader) *thrift.TBufferedTransport {
+	return thrift.NewTBufferedTransport(&thrift.StreamTransport{Reader: source}, 4096)
 }
 
 // emptyChunkAtCursor peeks one byte to report whether the cursor is at EOF, a normal end, unlike
@@ -138,7 +134,8 @@ func (cbt *ColumnBufferType) chunkReadStarted() bool {
 	return cbt.ChunkReadValues > 0 || cbt.DictPage != nil
 }
 
-func (cbt *ColumnBufferType) ReadPage() error {
+// nextChunkWithValues moves the cursor past the chunks read to their end, returning errColumnExhausted after the last one.
+func (cbt *ColumnBufferType) nextChunkWithValues() error {
 	if err := cbt.context().Err(); err != nil {
 		return err
 	}
@@ -151,30 +148,40 @@ func (cbt *ColumnBufferType) ReadPage() error {
 			return fmt.Errorf("move to next row group: %w", err)
 		}
 	}
-
 	if cbt.Reader != nil {
 		if err := cbt.Reader.requirePageDecryptor(cbt); err != nil {
-			return fmt.Errorf("require page decryptor: %w", err)
-		}
-		if !cbt.chunkReadStarted() && cbt.pendingPage == nil && !cbt.hasIndexedPageCursor() {
-			if err := cbt.Reader.prefetchChunk(cbt.context(), cbt); err != nil {
-				return fmt.Errorf("prefetch row group %d: %w", cbt.RowGroupIndex-1, err)
-			}
+			return cbt.chunkError(fmt.Errorf("require page decryptor: %w", err))
 		}
 	}
+	return nil
+}
 
-	// With no page bytes left, an untouched chunk is empty and reads as nulls, leaving NextRowGroup
-	// to normalize the count; a chunk short of its value count is truncated and fails.
+// readEmptyChunk reads a chunk without page bytes left: an untouched one is empty and reads as nulls, one short of its value count is truncated.
+func (cbt *ColumnBufferType) readEmptyChunk() error {
+	if cbt.chunkReadStarted() {
+		return fmt.Errorf("truncated column chunk: %w", io.ErrUnexpectedEOF)
+	}
+	return cbt.appendNullChunk()
+}
+
+func (cbt *ColumnBufferType) ReadPage() error {
+	if err := cbt.nextChunkWithValues(); err != nil {
+		return err
+	}
+	if cbt.Reader != nil && !cbt.chunkReadStarted() && cbt.pendingPage == nil && !cbt.hasIndexedPageCursor() {
+		if err := cbt.Reader.prefetchChunk(cbt.context(), cbt); err != nil {
+			return cbt.chunkError(fmt.Errorf("prefetch row group %d: %w", cbt.RowGroupIndex-1, err))
+		}
+	}
+	// Null rows leave NextRowGroup to normalize the row count.
 	if cbt.pendingPage == nil && cbt.emptyChunkAtCursor() {
-		if cbt.chunkReadStarted() {
-			return perr.Errorf(perr.ErrInvalidFile, "read page: truncated column chunk: %w", io.ErrUnexpectedEOF)
-		}
-		if err := cbt.appendNullChunk(); err != nil {
-			return err
-		}
-		return nil
+		return cbt.chunkError(cbt.readEmptyChunk())
 	}
+	return cbt.pageError(cbt.readNextPage())
+}
 
+// readNextPage reads the chunk's next page, or the next batch of a page read in part.
+func (cbt *ColumnBufferType) readNextPage() error {
 	page := cbt.pendingPage
 	var numValues, numRows int64
 	var err error
@@ -184,7 +191,7 @@ func (cbt *ColumnBufferType) ReadPage() error {
 		page, numValues, numRows, err = layout.ReadPage(cbt.ThriftReader, cbt.SchemaHandler, cbt.index, cbt.readMetaData(), &cbt.PageReadOptions)
 	}
 	if err != nil {
-		return fmt.Errorf("read page: %w", pageError(err))
+		return fmt.Errorf("read page: %w", err)
 	}
 
 	if page.Header.GetType() == format.PageType_DICTIONARY_PAGE {
@@ -198,7 +205,7 @@ func (cbt *ColumnBufferType) ReadPage() error {
 		return fmt.Errorf("load indexed dictionary: %w", err)
 	}
 	if err := page.Decode(cbt.DictPage); err != nil {
-		return fmt.Errorf("decode dictionary indices: %w", pageError(err))
+		return fmt.Errorf("decode dictionary indices: %w", err)
 	}
 	if cbt.DataTable == nil {
 		cbt.DataTable = layout.NewTableFromTable(page.DataTable)
@@ -253,7 +260,7 @@ func (cbt *ColumnBufferType) ReadRows(num int64) (*layout.Table, int64, error) {
 		cbt.DataTable.Merge(tmp)
 	}
 	if realErr {
-		return res, num, fmt.Errorf("read rows: %w", err)
+		return res, num, cbt.withColumn(fmt.Errorf("read rows: %w", err))
 	}
 	return res, num, nil
 }

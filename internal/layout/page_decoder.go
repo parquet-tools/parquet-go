@@ -38,7 +38,7 @@ func newLevelDecoder(reader *bytes.Reader, maxLevel int32, count uint64, levelEn
 	case format.Encoding_BIT_PACKED:
 		return encoding.NewMSBPackedDecoder(reader, width, count)
 	default:
-		return nil, fmt.Errorf("unsupported level encoding: %v", levelEncoding)
+		return nil, encodingError("level", levelEncoding)
 	}
 }
 

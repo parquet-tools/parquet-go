@@ -161,6 +161,9 @@ func readDictionaryPageBody(pageHeader *format.PageHeader, buf []byte, index int
 	if pageHeader.DictionaryPageHeader == nil {
 		return nil, fmt.Errorf("dictionary page missing DictionaryPageHeader")
 	}
+	if err := CheckDictionaryEncoding(pageHeader.DictionaryPageHeader); err != nil {
+		return nil, err
+	}
 	// A dictionary cannot hold more entries than the column chunk has values;
 	// reject inflated counts before they drive a huge allocation in ReadPlain.
 	if chunkValues := colMetaData.GetNumValues(); chunkValues > 0 &&

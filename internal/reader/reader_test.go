@@ -494,7 +494,7 @@ func TestReadEmptySchema(t *testing.T) {
 	}{
 		"no-row-groups":     {schema: emptyRoot, rowGroups: []*format.RowGroup{}},
 		"empty-row-group":   {schema: emptyRoot, rowGroups: []*format.RowGroup{{Columns: []*format.ColumnChunk{}}}},
-		"column-no-chunk":   {rowGroups: []*format.RowGroup{{Columns: []*format.ColumnChunk{}}}, errMsg: "row group 0 has 0 column chunks for 1 leaf columns"},
+		"column-no-chunk":   {rowGroups: []*format.RowGroup{{Columns: []*format.ColumnChunk{}}}, errMsg: "row group 0: row group has 0 column chunks for 1 leaf columns"},
 		"column-no-row-grp": {rowGroups: []*format.RowGroup{}},
 	}
 	for name, tc := range testCases {

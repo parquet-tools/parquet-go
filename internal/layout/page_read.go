@@ -24,6 +24,8 @@ type PageReadOptions struct {
 	// MaxDecodedBatchBytes limits DELTA byte-array bytes per batch; 0 means the default and NoSizeLimit means none.
 	MaxDecodedBatchBytes int64
 	Decryptor            *PageDecryptor
+	// StartPage, if set, is called before each page header is read.
+	StartPage func()
 }
 
 // Decode replaces a dictionary-encoded page's indices with dictPage values, rejecting invalid indices.
@@ -90,9 +92,8 @@ func ReadPageRawData(thriftReader *thrift.TBufferedTransport, schemaHandler *sch
 		page = NewDictPage()
 	}
 
-	compressedPageSize := pageHeader.GetCompressedPageSize()
-	if compressedPageSize < 0 || int64(compressedPageSize) > opt.MaxPageSize {
-		return nil, PageSizeError(int64(compressedPageSize), opt.MaxPageSize)
+	if err := CheckPageSize(pageHeader, opt.MaxPageSize); err != nil {
+		return nil, err
 	}
 	var buf []byte
 	if opt.Decryptor != nil {
@@ -101,7 +102,7 @@ func ReadPageRawData(thriftReader *thrift.TBufferedTransport, schemaHandler *sch
 			return nil, fmt.Errorf("read encrypted page body: %w", err)
 		}
 	} else {
-		buf = make([]byte, compressedPageSize)
+		buf = make([]byte, pageHeader.GetCompressedPageSize())
 		if _, err := io.ReadFull(thriftReader, buf); err != nil {
 			return nil, fmt.Errorf("read page body: %w", err)
 		}
@@ -156,6 +157,9 @@ func (p *Page) processDictionaryPage() error {
 	if p.DataTable == nil {
 		return fmt.Errorf("page data table is nil")
 	}
+	if err := CheckDictionaryEncoding(p.Header.DictionaryPageHeader); err != nil {
+		return err
+	}
 
 	bytesReader := bytes.NewReader(p.RawData)
 	values, err := ReadDictionaryValues(bytesReader, *p.Schema.Type, p.Header.DictionaryPageHeader.GetNumValues(), uint64(p.Schema.GetTypeLength()))
@@ -194,6 +198,9 @@ func readPageHeader(thriftReader *thrift.TBufferedTransport, opt PageReadOptions
 // nextPageHeader returns the next data or dictionary page's header, stepping over pages of any other type.
 func nextPageHeader(thriftReader *thrift.TBufferedTransport, opt PageReadOptions) (*format.PageHeader, error) {
 	for {
+		if opt.StartPage != nil {
+			opt.StartPage()
+		}
 		pageHeader, err := readPageHeader(thriftReader, opt)
 		if err != nil {
 			return nil, err
@@ -233,9 +240,8 @@ func ReadPage(thriftReader *thrift.TBufferedTransport, schemaHandler *schema.Sch
 		return nil, 0, 0, fmt.Errorf("read page header: %w", err)
 	}
 
-	compressedPageSize := pageHeader.GetCompressedPageSize()
-	if compressedPageSize < 0 || int64(compressedPageSize) > opt.MaxPageSize {
-		return nil, 0, 0, PageSizeError(int64(compressedPageSize), opt.MaxPageSize)
+	if err := CheckPageSize(pageHeader, opt.MaxPageSize); err != nil {
+		return nil, 0, 0, err
 	}
 
 	// Check the column before reading and decompressing the page body for it.

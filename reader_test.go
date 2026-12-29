@@ -258,7 +258,7 @@ func TestReaderTypedPointerAndDynamic(t *testing.T) {
 				f := &failingReaderAt{r: bytes.NewReader(data), size: int64(len(data)), fail: &fail}
 				err := tc.fn(f)
 				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-				require.ErrorIs(t, err, parquet.ErrInvalidFile)
+				require.NotErrorIs(t, err, parquet.ErrInvalidFile) // the source failed, not the file
 			})
 		}
 	})

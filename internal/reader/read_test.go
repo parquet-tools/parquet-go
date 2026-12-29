@@ -1128,6 +1128,10 @@ func TestRead_ShreddedVariantCases(t *testing.T) {
 					}
 					if c.ErrorMessage != "" {
 						require.ErrorContains(t, readErr, expectedShreddedError(c.ErrorMessage), c.ErrorMessage)
+						var variant *perr.VariantError
+						require.ErrorAs(t, readErr, &variant)
+						require.Equal(t, columnpath.Path{"var"}, variant.Column)
+						require.ErrorIs(t, readErr, perr.ErrInvalidFile)
 						return
 					}
 					require.NoError(t, readErr)
@@ -1521,14 +1525,14 @@ func TestRead_FixedLenByteArrayDeltaByteArrayWidthMismatch(t *testing.T) {
 			pr, err = NewParquetReader(ctx, bytes.NewReader(patched), int64(len(patched)), nil)
 			require.NoError(t, err)
 			_, err = pr.ReadByNumber(ctx, int(pr.GetNumRows()))
-			require.ErrorContains(t, err, "column f:")
+			require.ErrorContains(t, err, "column f, row group 0, page at offset ")
 			require.NotContains(t, err.Error(), "column [f]")
 			require.ErrorContains(t, err, "byte array of length 4 does not match column length 3")
 
 			pr, err = NewParquetReader(ctx, bytes.NewReader(patched), int64(len(patched)), nil)
 			require.NoError(t, err)
 			_, _, _, err = pr.ReadColumn(ctx, leafIndex(t, pr.SchemaHandler, columnpath.Path{"f"}), pr.GetNumRows())
-			require.ErrorContains(t, err, "read rows f:")
+			require.ErrorContains(t, err, "read rows: column f, row group 0, page at offset ")
 			require.NotContains(t, err.Error(), "column [f]")
 			require.ErrorContains(t, err, "byte array of length 4 does not match column length 3")
 		})
@@ -2416,7 +2420,7 @@ func TestReadNamesTruncatedColumn(t *testing.T) {
 			err = pr.Read(ctx, &rows)
 			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 			require.ErrorIs(t, err, ErrResetRequired)
-			require.ErrorContains(t, err, "column "+name+": read rows: read page: truncated column chunk")
+			require.ErrorContains(t, err, "read rows: column "+name+", row group 0: truncated column chunk")
 		})
 	}
 }

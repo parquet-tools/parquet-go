@@ -107,7 +107,7 @@ func (pr *ParquetReader) read(dstInterface any) (delivered bool, err error) {
 				se = elements[len(elements)-1]
 			}
 			if err := types.ValidateTextValues(se, table.Values); err != nil {
-				return false, err
+				return false, &perr.TextError{Column: schema.ColumnPath(pr.SchemaHandler, pr.ColumnBuffers[leaf].index), Err: err}
 			}
 		}
 	}
@@ -150,12 +150,13 @@ func (pr *ParquetReader) fetchColumnData(num int, tables []*layout.Table) (int, 
 	_, err := pr.visitColumns(func(leaf int) error {
 		table, n, err := pr.ColumnBuffers[leaf].ReadRows(int64(num))
 		if err != nil {
-			return fmt.Errorf("column %s: %w", pr.leafName(leaf), err)
+			return err
 		}
 		tables[leaf] = table
 		// Unequal counts would pair values of different rows or leave fields zero, depending on WithNP.
 		if !rows.CompareAndSwap(-1, n) && rows.Load() != n {
-			return perr.Errorf(perr.ErrInvalidFile, "column %s has %d rows where another column has %d", pr.leafName(leaf), n, rows.Load())
+			column := chunkRef{column: schema.ColumnPath(pr.SchemaHandler, pr.ColumnBuffers[leaf].index), rowGroup: -1}
+			return column.chunkError(fmt.Errorf("%d rows where another column has %d", n, rows.Load()))
 		}
 		return nil
 	})
