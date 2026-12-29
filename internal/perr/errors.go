@@ -74,6 +74,21 @@ func (e *UnknownValueError) Unwrap() error {
 	return ErrInvalidFile
 }
 
+// ColumnTypeError reports a file column whose declared type the format rules out, so its values have no defined meaning.
+// The other columns can still be read by leaving it out. It matches [ErrInvalidFile].
+type ColumnTypeError struct {
+	Column columnpath.Path // as the reader's schema names it
+	Err    error           // what is wrong with the type
+}
+
+func (e *ColumnTypeError) Error() string {
+	return fmt.Sprintf("column %s: %v", e.Column, e.Err)
+}
+
+func (e *ColumnTypeError) Unwrap() []error {
+	return []error{ErrInvalidFile, e.Err}
+}
+
 type taggedError struct {
 	sentinel error
 	err      error

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
@@ -527,14 +528,14 @@ func TestReaderInvalidFileLeaf(t *testing.T) {
 		want    any // the physical value, when the column still reads
 	}{
 		"decimal":                     {element: i32, change: func(se *format.SchemaElement) { se.LogicalType = decimal(9, 2) }, want: int32(2)},
-		"decimal without a precision": {element: i32, change: func(se *format.SchemaElement) { se.LogicalType = decimal(0, 5) }, wantErr: "invalid DECIMAL precision 0 and scale 5"},
+		"decimal without a precision": {element: i32, change: func(se *format.SchemaElement) { se.LogicalType = decimal(0, 5) }, wantErr: "invalid schema element: invalid DECIMAL precision 0 and scale 5"},
 		"decimal precision too large": {element: i32, change: func(se *format.SchemaElement) { se.LogicalType = decimal(10, 2) }, wantErr: "DECIMAL precision 10 exceeds maximum 9 for INT32"},
 		"legacy decimal without a precision": {element: i32, change: func(se *format.SchemaElement) {
 			se.ConvertedType = common.ToPtr(format.ConvertedType_DECIMAL)
-		}, wantErr: "invalid DECIMAL precision 0 and scale 0"},
+		}, wantErr: "invalid schema element: invalid DECIMAL precision 0 and scale 0"},
 		"integer width": {element: i32, change: func(se *format.SchemaElement) {
 			se.LogicalType = &format.LogicalType{INTEGER: &format.IntType{BitWidth: 24, IsSigned: true}}
-		}, wantErr: "invalid INTEGER bit width 24"},
+		}, wantErr: "invalid INTEGER bit width 24, expected 8, 16, 32 or 64"},
 		"fixed length missing": {element: code, change: func(se *format.SchemaElement) { se.TypeLength = nil }, wantErr: "FIXED_LEN_BYTE_ARRAY requires a positive length, got 0"},
 		"fixed length zero":    {element: code, change: func(se *format.SchemaElement) { se.TypeLength = common.ToPtr(int32(0)) }, wantErr: "FIXED_LEN_BYTE_ARRAY requires a positive length, got 0"},
 		// The spec has readers ignore an annotation on a physical type it does not belong to.
@@ -595,8 +596,12 @@ func TestReaderInvalidFileLeaf(t *testing.T) {
 				}
 				require.ErrorIs(t, err, perr.ErrInvalidFile, name)
 				require.NotErrorIs(t, err, perr.ErrSchemaMismatch, name)
-				require.ErrorContains(t, err, columns.Footer.Schema[tc.element].Name, name)
-				require.ErrorContains(t, err, tc.wantErr, name)
+				column := columnpath.Path{columns.Footer.Schema[tc.element].Name}
+				var columnType *perr.ColumnTypeError
+				require.ErrorAs(t, err, &columnType, name)
+				require.Equal(t, column, columnType.Column, name)
+				require.EqualError(t, columnType, "column "+column.String()+": "+tc.wantErr, name)
+				require.ErrorContains(t, err, columnType.Error(), name)
 			}
 			if tc.wantErr == "" {
 				return

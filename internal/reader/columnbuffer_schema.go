@@ -278,7 +278,7 @@ func (cbt *ColumnBufferType) validateFileLeaf() error {
 	}
 	leaf := cbt.Footer.Schema[leaves[cbt.leafOrdinal]]
 	if err := schema.ValidateLeafParameters(leaf); err != nil {
-		return perr.Errorf(perr.ErrInvalidFile, "column %s: %w", columnDisplayName(cbt.SchemaHandler, cbt.index), err)
+		return &perr.ColumnTypeError{Column: schema.ColumnPath(cbt.SchemaHandler, cbt.index), Err: err}
 	}
 	cbt.onlyNulls = leaf != nil && leaf.LogicalType != nil && leaf.LogicalType.UNKNOWN != nil
 	return nil
