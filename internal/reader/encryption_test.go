@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1348,6 +1349,38 @@ func TestReadPageBodyErrors(t *testing.T) {
 		wrongKeyDecryptor.Key = []byte("abcdef0123456789")
 		_, err = readPageBody(bytes.NewReader(encoded), 0, header, format.CompressionCodec_UNCOMPRESSED, layout.PageReadOptions{Decryptor: &wrongKeyDecryptor})
 		require.ErrorContains(t, err, "decrypt page body")
+	})
+
+	t.Run("plaintext body CRC mismatch", func(t *testing.T) {
+		t.Parallel()
+		body := []byte("hello")
+		header := &format.PageHeader{CompressedPageSize: int32(len(body)), UncompressedPageSize: int32(len(body))}
+		header.Crc = common.ToPtr(int32(crc32.ChecksumIEEE(body)) + 1)
+		_, err := readPageBody(bytes.NewReader(body), 0, header, format.CompressionCodec_UNCOMPRESSED, layout.PageReadOptions{CRCMode: common.CRCAuto})
+		require.ErrorIs(t, err, perr.ErrInvalidFile)
+		require.ErrorContains(t, err, "page CRC mismatch")
+	})
+
+	t.Run("CRC covers the stored encrypted bytes", func(t *testing.T) {
+		t.Parallel()
+		body := []byte("hello")
+		aad := encryption.AAD(decryptor.AADPrefix, decryptor.AADFileUnique, encryption.ModuleDictionaryPage, 0, 0, 0)
+		mod, err := encryption.EncryptGCM(key, aad, body)
+		require.NoError(t, err)
+		encoded, err := encryption.EncodeModule(mod)
+		require.NoError(t, err)
+
+		opt := layout.PageReadOptions{Decryptor: decryptor, CRCMode: common.CRCAuto}
+		header := &format.PageHeader{Type: format.PageType_DICTIONARY_PAGE, UncompressedPageSize: int32(len(body))}
+		header.Crc = common.ToPtr(int32(crc32.ChecksumIEEE(encoded)))
+		got, err := readPageBody(bytes.NewReader(encoded), 0, header, format.CompressionCodec_UNCOMPRESSED, opt)
+		require.NoError(t, err)
+		require.Equal(t, body, got)
+
+		header.Crc = common.ToPtr(int32(crc32.ChecksumIEEE(body)))
+		_, err = readPageBody(bytes.NewReader(encoded), 0, header, format.CompressionCodec_UNCOMPRESSED, opt)
+		require.ErrorIs(t, err, perr.ErrInvalidFile)
+		require.ErrorContains(t, err, "page CRC mismatch")
 	})
 
 	t.Run("plaintext body out of range", func(t *testing.T) {

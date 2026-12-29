@@ -52,6 +52,11 @@ func (pw *ParquetWriter) classifyColumn(leaf int) columnEncryptionClassification
 	}
 }
 
+// writePlainCRC reports whether leaf's pages get their CRC when built; encryptPage sets it on encrypted ones.
+func (pw *ParquetWriter) writePlainCRC(leaf int) bool {
+	return pw.writeCRC && pw.classifyColumn(leaf).Kind == columnEncryptionPlaintext
+}
+
 func (pw *ParquetWriter) lookupConfiguredColumn(leaf int) (EncryptionColumnKey, bool) {
 	if pw.encryptionState == nil {
 		return EncryptionColumnKey{}, false

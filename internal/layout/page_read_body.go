@@ -8,10 +8,8 @@ import (
 	"github.com/apache/thrift/lib/go/thrift"
 
 	"github.com/parquet-tools/parquet-go/format"
-	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/compress"
 	"github.com/parquet-tools/parquet-go/internal/encoding"
-	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
@@ -40,7 +38,7 @@ func readPageV2Data(thriftReader *thrift.TBufferedTransport, pageHeader *format.
 
 	var repetitionLevelsBuf, definitionLevelsBuf, dataBuf []byte
 	if opt.Decryptor != nil {
-		plain, err := readEncryptedPageBody(thriftReader, pageHeader, opt)
+		plain, err := ReadEncryptedPageBody(thriftReader, pageHeader, opt)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read encrypted v2 body: %w", err)
 		}
@@ -62,10 +60,9 @@ func readPageV2Data(thriftReader *thrift.TBufferedTransport, pageHeader *format.
 		if _, err := io.ReadFull(thriftReader, dataBuf); err != nil {
 			return nil, nil, fmt.Errorf("read v2 data: %w", err)
 		}
-	}
-
-	if err := common.ValidatePageCRC(pageHeader.IsSetCrc(), pageHeader.GetCrc(), opt.CRCMode, repetitionLevelsBuf, definitionLevelsBuf, dataBuf); err != nil {
-		return nil, nil, perr.Errorf(perr.ErrInvalidFile, "CRC validation failed: %w", err)
+		if err := CheckPageCRC(pageHeader, opt.CRCMode, repetitionLevelsBuf, definitionLevelsBuf, dataBuf); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	if pageHeader.DataPageHeaderV2.GetIsCompressed() && len(dataBuf) > 0 {
@@ -132,7 +129,7 @@ func readPageV1Data(thriftReader *thrift.TBufferedTransport, pageHeader *format.
 	var buf []byte
 	var err error
 	if opt.Decryptor != nil {
-		buf, err = readEncryptedPageBody(thriftReader, pageHeader, opt)
+		buf, err = ReadEncryptedPageBody(thriftReader, pageHeader, opt)
 		if err != nil {
 			return nil, fmt.Errorf("read encrypted page body: %w", err)
 		}
@@ -141,9 +138,9 @@ func readPageV1Data(thriftReader *thrift.TBufferedTransport, pageHeader *format.
 		if _, err := io.ReadFull(thriftReader, buf); err != nil {
 			return nil, fmt.Errorf("read page body: %w", err)
 		}
-	}
-	if err := common.ValidatePageCRC(pageHeader.IsSetCrc(), pageHeader.GetCrc(), opt.CRCMode, buf); err != nil {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "CRC validation failed: %w", err)
+		if err := CheckPageCRC(pageHeader, opt.CRCMode, buf); err != nil {
+			return nil, err
+		}
 	}
 	return resolveCompressor(c).UncompressWithExpectedSize(buf, colMetaData.GetCodec(), int64(pageHeader.GetUncompressedPageSize()))
 }
