@@ -3,14 +3,18 @@ package reader
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
 
+	"github.com/apache/thrift/lib/go/thrift"
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 	"github.com/parquet-tools/parquet-go/internal/writer"
 )
@@ -475,6 +479,134 @@ func TestHiddenChunk(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tt.want, hiddenChunkPath(tt.chunk))
 			require.Equal(t, tt.want != nil, hiddenChunk(tt.chunk))
+		})
+	}
+}
+
+// withFooter returns data, an unencrypted file, with its footer replaced by what change makes of it.
+func withFooter(t *testing.T, data []byte, change func(*format.FileMetaData)) []byte {
+	t.Helper()
+	pr, err := NewParquetColumnReader(t.Context(), bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, pr.ReadStop(t.Context())) }()
+	footerSize, err := pr.GetFooterSize(t.Context())
+	require.NoError(t, err)
+	change(pr.Footer)
+	footer := thrift.NewTMemoryBuffer()
+	require.NoError(t, pr.Footer.Write(t.Context(), thrift.NewTCompactProtocolConf(footer, nil)))
+	out := append(bytes.Clone(data[:len(data)-8-int(footerSize)]), footer.Bytes()...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(footer.Len()))
+	return append(out, "PAR1"...)
+}
+
+func TestReaderInvalidFileLeaf(t *testing.T) {
+	type row struct {
+		Good int64  `parquet:"name=good, type=INT64"`
+		I32  int32  `parquet:"name=i32, type=INT32"`
+		Code []byte `parquet:"name=code, type=FIXED_LEN_BYTE_ARRAY, length=8"`
+	}
+	write := func(rows int) []byte {
+		var buf bytes.Buffer
+		pw, err := writer.NewParquetWriter(t.Context(), &buf, new(row))
+		require.NoError(t, err)
+		for range rows {
+			require.NoError(t, pw.Write(t.Context(), row{Good: 7, I32: 2, Code: []byte("abcdefgh")}))
+		}
+		require.NoError(t, pw.WriteStop(t.Context()))
+		return buf.Bytes()
+	}
+	const i32, code = 2, 3 // positions in the footer schema
+	decimal := func(precision, scale int32) *format.LogicalType {
+		return &format.LogicalType{DECIMAL: &format.DecimalType{Precision: precision, Scale: scale}}
+	}
+
+	for name, tc := range map[string]struct {
+		element int
+		change  func(*format.SchemaElement)
+		wantErr string
+		want    any // the physical value, when the column still reads
+	}{
+		"decimal":                     {element: i32, change: func(se *format.SchemaElement) { se.LogicalType = decimal(9, 2) }, want: int32(2)},
+		"decimal without a precision": {element: i32, change: func(se *format.SchemaElement) { se.LogicalType = decimal(0, 5) }, wantErr: "invalid DECIMAL precision 0 and scale 5"},
+		"decimal precision too large": {element: i32, change: func(se *format.SchemaElement) { se.LogicalType = decimal(10, 2) }, wantErr: "DECIMAL precision 10 exceeds maximum 9 for INT32"},
+		"legacy decimal without a precision": {element: i32, change: func(se *format.SchemaElement) {
+			se.ConvertedType = common.ToPtr(format.ConvertedType_DECIMAL)
+		}, wantErr: "invalid DECIMAL precision 0 and scale 0"},
+		"integer width": {element: i32, change: func(se *format.SchemaElement) {
+			se.LogicalType = &format.LogicalType{INTEGER: &format.IntType{BitWidth: 24, IsSigned: true}}
+		}, wantErr: "invalid INTEGER bit width 24"},
+		"fixed length missing": {element: code, change: func(se *format.SchemaElement) { se.TypeLength = nil }, wantErr: "FIXED_LEN_BYTE_ARRAY requires a positive length, got 0"},
+		"fixed length zero":    {element: code, change: func(se *format.SchemaElement) { se.TypeLength = common.ToPtr(int32(0)) }, wantErr: "FIXED_LEN_BYTE_ARRAY requires a positive length, got 0"},
+		// The spec has readers ignore an annotation on a physical type it does not belong to.
+		"uuid of 8 bytes": {element: code, change: func(se *format.SchemaElement) { se.LogicalType = &format.LogicalType{UUID: format.NewUUIDType()} }, want: []byte("abcdefgh")},
+		"string on int32": {element: i32, change: func(se *format.SchemaElement) { se.LogicalType = &format.LogicalType{STRING: format.NewStringType()} }, want: int32(2)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			change := func(footer *format.FileMetaData) { tc.change(footer.Schema[tc.element]) }
+			data := withFooter(t, write(3), change)
+			open := func(obj any) (*ParquetReader, error) {
+				return NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), obj)
+			}
+
+			// Metadata and the other columns stay readable, so the file can be inspected.
+			columns, err := NewParquetColumnReader(ctx, bytes.NewReader(data), int64(len(data)))
+			require.NoError(t, err)
+			defer func() { require.NoError(t, columns.ReadStop(ctx)) }()
+			values, _, _, err := columns.ReadColumn(ctx, 1, 3)
+			require.NoError(t, err)
+			require.Equal(t, []any{int64(7), int64(7), int64(7)}, values)
+			projection, err := open(new(struct {
+				Good int64 `parquet:"name=good, type=INT64"`
+			}))
+			require.NoError(t, err)
+			require.NoError(t, projection.ReadStop(ctx))
+
+			// Every way to select the column gives the same answer.
+			errs := map[string]error{}
+			values, _, _, errs["column reader"] = columns.ReadColumn(ctx, int32(tc.element), 3)
+			if tc.wantErr == "" {
+				require.Equal(t, []any{tc.want, tc.want, tc.want}, values)
+			}
+			for name, obj := range map[string]any{
+				"file schema": nil,
+				"struct": map[int]any{
+					i32: new(struct {
+						I32 int32 `parquet:"name=i32, type=INT32"`
+					}),
+					code: new(struct {
+						Code []byte `parquet:"name=code, type=FIXED_LEN_BYTE_ARRAY, length=8"`
+					}),
+				}[tc.element],
+				"metadata schema": map[int]any{
+					i32:  []string{"name=i32, type=INT32"},
+					code: []string{"name=code, type=FIXED_LEN_BYTE_ARRAY, length=8"},
+				}[tc.element],
+			} {
+				var pr *ParquetReader
+				if pr, errs[name] = open(obj); errs[name] == nil {
+					require.NoError(t, pr.ReadStop(ctx))
+				}
+			}
+			for name, err := range errs {
+				if tc.wantErr == "" {
+					require.NoError(t, err, name)
+					continue
+				}
+				require.ErrorIs(t, err, perr.ErrInvalidFile, name)
+				require.NotErrorIs(t, err, perr.ErrSchemaMismatch, name)
+				require.ErrorContains(t, err, columns.Footer.Schema[tc.element].Name, name)
+				require.ErrorContains(t, err, tc.wantErr, name)
+			}
+			if tc.wantErr == "" {
+				return
+			}
+
+			// A file without row groups has no values to misread.
+			data = withFooter(t, write(0), change)
+			empty, err := open(nil)
+			require.NoError(t, err)
+			require.NoError(t, empty.ReadStop(ctx))
 		})
 	}
 }

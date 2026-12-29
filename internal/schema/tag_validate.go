@@ -47,6 +47,9 @@ func validateLogicalInteger(lt *format.LogicalType, pT *format.Type) error {
 	if lt.INTEGER == nil {
 		return nil
 	}
+	if err := validateIntegerWidth(lt.INTEGER.BitWidth); err != nil {
+		return err
+	}
 	switch lt.INTEGER.BitWidth {
 	case 8, 16, 32:
 		if *pT != format.Type_INT32 {
@@ -56,10 +59,17 @@ func validateLogicalInteger(lt *format.LogicalType, pT *format.Type) error {
 		if *pT != format.Type_INT64 {
 			return fmt.Errorf("LogicalType INTEGER(bitwidth=64) can only be used with INT64")
 		}
-	default:
-		return fmt.Errorf("invalid INTEGER bit width %d, expected 8, 16, 32 or 64", lt.INTEGER.BitWidth)
 	}
 	return nil
+}
+
+func validateIntegerWidth(width int8) error {
+	switch width {
+	case 8, 16, 32, 64:
+		return nil
+	default:
+		return fmt.Errorf("invalid INTEGER bit width %d, expected 8, 16, 32 or 64", width)
+	}
 }
 
 func validateLogicalBinaryTypes(lt *format.LogicalType, pT *format.Type, typeLength *int32) error {
@@ -198,6 +208,34 @@ func validateDecimalParameters(se *format.SchemaElement, precision, scale int32)
 	}
 	if int64(precision) > limit {
 		return fmt.Errorf("DECIMAL precision %d exceeds maximum %d for %s", precision, limit, se.GetType())
+	}
+	return nil
+}
+
+// ValidateLeafParameters rejects a leaf to read whose fixed length, DECIMAL or INTEGER parameters the spec rules out.
+func ValidateLeafParameters(se *format.SchemaElement) error {
+	if se == nil || se.Type == nil {
+		return nil
+	}
+	if err := validateFixedLength(se); err != nil {
+		return err
+	}
+	// Without these parameters the values have no defined meaning. An annotation on a physical type it
+	// does not belong to is no error, as the spec has readers ignore it and use the physical value.
+	switch lt := se.LogicalType; {
+	case lt != nil && lt.DECIMAL != nil:
+		if validateLogicalDecimal(lt, se.Type) == nil {
+			return validateDecimalParameters(se, lt.DECIMAL.Precision, lt.DECIMAL.Scale)
+		}
+	case lt != nil && lt.INTEGER != nil:
+		// Another width suits neither integer type, so it is an error on both rather than a wrong pairing.
+		if *se.Type == format.Type_INT32 || *se.Type == format.Type_INT64 {
+			return validateIntegerWidth(lt.INTEGER.BitWidth)
+		}
+	case lt == nil && se.ConvertedType != nil && *se.ConvertedType == format.ConvertedType_DECIMAL:
+		if validateConvertedType(se) == nil {
+			return validateDecimalParameters(se, se.GetPrecision(), se.GetScale())
+		}
 	}
 	return nil
 }
