@@ -1638,7 +1638,7 @@ The `github-pages` workflow runs the same target weekly and publishes the result
 ## Documentation
 
 - [type-mapping.md](type-mapping.md): Go-to-Parquet type mapping matrix and lossy round-trip boundaries.
-- [compatibility.md](compatibility.md): interoperability with other Parquet libraries.
+- [compatibility.md](compatibility.md): interoperability with other Parquet libraries, schema interchange formats, and Arrow record batches.
 - [source/README.md](source/README.md): file source implementations.
 
 ## Contributing

@@ -10,6 +10,8 @@ This document compares how other Parquet libraries across Go, C++, Rust, Java, P
 - [Binary, Text, Fixed-Length, and VARIANT](#binary-text-fixed-length-and-variant)
 - [Bidirectional Write Differences](#bidirectional-write-differences)
 - [Cross-Library Lossy Round Trips](#cross-library-lossy-round-trips)
+- [Schema Interchange Formats](#schema-interchange-formats)
+- [Arrow Record Batches](#arrow-record-batches)
 
 ## Verification Environment
 
@@ -92,3 +94,29 @@ All nine libraries read `STRING` (legacy `UTF8`) identically as UTF-8 text.
 | `VARIANT` spec version | Spark (`parquet-java`) | Spark `4.3.0` rejects `VARIANT` without `specification_version=1`. | Add `logicaltype=VARIANT, logicaltype.specification_version=1` when writing for Spark. |
 | `BYTE_ARRAY` and `TIMESTAMP` | `hyparquet` | Default `utf8: true` corrupts non-UTF-8 `BYTE_ARRAY`; JS `Date` drops sub-ms digits and local-vs-UTC. | Pass `utf8: false` for binary columns; avoid JS `Date` for us/ns or local timestamps. |
 | `FLBA`, `TIMESTAMP`, `DATE` | `fastparquet` | Strips trailing `0x00` bytes on FLBA, drops timestamp timezone, and overflows `DATE` outside 1677–2262. | Prefer `arrow-go`, PyArrow, `arrow-rs`, Polars, or DuckDB for cross-library round trips. |
+
+## Schema Interchange Formats
+
+A schema can leave a Parquet file as text or JSON and be turned back into a Parquet schema by another implementation. Each format below was exported from 32 reference footers with an implementation's own exporter, read back with its own importer, and written to a new footer for comparison. The footers cover every physical type, every logical type, all three repetitions, standard and legacy `LIST` and `MAP` layouts, and field IDs on every node.
+
+| Format | Exporter and importer tested | Field IDs | Repetition | Logical annotations |
+| --- | --- | --- | --- | --- |
+| Parquet message syntax | parquet-java `1.17.0`: `MessageType.toString`, `MessageTypeParser` | Kept | Kept | All kept |
+| Parquet message syntax | `arrow-rs` `60.3.0`: `print_schema`, `parse_message_type` | Printed as `[1]`, which its own parser refuses | Kept | Kept, except that its parser refuses `GEOMETRY`, `GEOGRAPHY`, and `VARIANT` with parameters |
+| Avro schema JSON | parquet-java `1.17.0`: `AvroSchemaConverter`, Avro `1.12.1` | Dropped | `REPEATED` fields become `LIST` | Drops integer widths and signs, `DECIMAL` on `INT32`/`INT64`, nanoseconds, UTC flag of `TIME`, `ENUM`, `JSON`, `BSON`, `FLOAT16`, `UNKNOWN`, `VARIANT`, and geospatial types |
+| Spark schema JSON | Spark `4.3.0`: `StructType.json`, `StructType.fromJson` | Dropped on export; imported from `parquet.field.id` metadata | Every column becomes `OPTIONAL`; `REPEATED` fields become `LIST` | Drops `ENUM`, `JSON`, `BSON`, and `UNKNOWN`; widens unsigned integers; turns milliseconds into microseconds; refuses `FLOAT16`, `UUID`, `INTERVAL`, `TIME`, and nanoseconds |
+| Arrow IPC schema | PyArrow `27.0.0`, `arrow-go` `v18.9.0`, `arrow-rs` `60.3.0` | Kept, except on the repeated group inside `LIST` and `MAP` | `REPEATED` fields become `LIST` | Drops `ENUM`, `BSON`, and the UTC flag of `TIME`; `INT96` becomes a nanosecond `TIMESTAMP`; `JSON`, `VARIANT`, and geospatial types depend on the implementation |
+
+- **Best format:** Parquet message syntax is the only one that describes the Parquet schema itself. The Avro, Spark, and Arrow formats describe an engine's own types, so physical types, legacy layouts, and annotations change on the way back.
+- **Dialects:** `arrow-rs` parses parquet-java's text, including field IDs. parquet-java refuses `arrow-rs` text that has field IDs, `BYTE_ARRAY` (it expects `binary`), or `VARIANT`. Exchange parquet-java's dialect.
+- **Column names:** message syntax has no quoting, so neither parser reads back a name with a space or any of `;`, `,`, `=`, `(`, and `{`; `arrow-rs` cuts `a=b` to `a` without an error. Avro also refuses dots, hyphens, and a leading digit.
+- **Display only:** PyArrow, `arrow-go`, `parquet-go/parquet-go`, and DuckDB's `parquet_schema` show a Parquet schema but have no parser for what they show. In Go, `fraugster/parquet-go` `v0.12.0` has a parser, but it refuses `INTEGER`, `FLOAT16`, `VARIANT`, and field IDs on groups.
+- **Settings:** Avro ran with `parquet.avro.write-old-list-structure=false`, `parquet.avro.add-list-element-records=false`, `parquet.avro.write-parquet-uuid=true`, and `parquet.avro.readInt96AsFixed=true`; Spark with `spark.sql.parquet.outputTimestampType=TIMESTAMP_MICROS` and field ID reads and writes enabled; `arrow-rs` with the `variant_experimental`, `geospatial`, and `arrow_canonical_extension_types` features.
+
+This module reads and writes none of these formats. Its own [JSON schema](README.md#json-schema) also carries per-column encoding, compression, and statistics options, which none of them can express. Exporting message syntax for other tools is a job for a command-line tool such as [parquet-tools](https://github.com/hangxie/parquet-tools).
+
+## Arrow Record Batches
+
+This module does not write Arrow record batches. A program that already holds Arrow data can write it with `pqarrow.NewFileWriter` from `arrow-go`, and `parquet` reads the result. With `arrow-go` `v18.9.0`, that writer converts `Date64` milliseconds to days, refuses a batch whose columns differ from its schema in count, order, name, type, unit, or nullability, and refuses any batch after `Close`. It panics on a `nil` batch and writes a null in a non-nullable column as `0`, so check for both first.
+
+Importing `arrow-go`'s array types next to this module raises a small program from 9 to 16 dependency modules and from 13.0 MB to 17.6 MB, a cost every user would pay if the root module accepted Arrow batches.
