@@ -322,97 +322,124 @@ func TestReadUnknownLogicalType(t *testing.T) {
 	require.Nil(t, rows[1].NullCol)
 }
 
-// TestReadUnknownLogicalType_LooseRead checks that a non-null INT32 in a malformed UNKNOWN column
-// reads as is rather than as nil.
-func TestReadUnknownLogicalType_LooseRead(t *testing.T) {
-	// Write with a plain OPTIONAL INT32 (no UNKNOWN) so the writer accepts a non-nil value.
-	type WriterRow struct {
-		Name    string `parquet:"name=name, type=BYTE_ARRAY, logicaltype=STRING"`
-		NullCol *int32 `parquet:"name=null_col, type=INT32, repetitiontype=OPTIONAL"`
+// unknownValuesFile holds rows 1 to 4, where row 2 stores a value in each column marked UNKNOWN.
+func unknownValuesFile(t *testing.T) []byte {
+	t.Helper()
+	type row struct {
+		ID       int32    `parquet:"name=id, type=INT32"`
+		Null     *int32   `parquet:"name=null, type=INT32"`
+		Interval *[]byte  `parquet:"name=interval, type=FIXED_LEN_BYTE_ARRAY, length=12"`
+		List     []*int32 `parquet:"name=list, type=LIST, valuetype=INT32"`
 	}
-
+	ctx := t.Context()
 	var buf bytes.Buffer
-	fw := &buf
-	//nolint:staticcheck
-	pw, err := writer.NewParquetWriter(context.Background(), fw, new(WriterRow), writer.WithNP(1))
+	pw, err := writer.NewParquetWriter(ctx, &buf, new(row), writer.WithNP(1))
 	require.NoError(t, err)
-	val := int32(42)
-	//nolint:staticcheck
-	require.NoError(t, pw.Write(context.Background(), WriterRow{Name: "foo", NullCol: &val}))
-	//nolint:staticcheck
-	require.NoError(t, pw.WriteStop(context.Background()))
-
-	// Patch the footer: mark null_col as UNKNOWN logical type.
-	patched, err := patchSchemaElementUnknown(buf.Bytes(), "null_col")
-	require.NoError(t, err)
-
-	// Read back via a struct that declares null_col as UNKNOWN — the non-nil value must survive.
-	type ReaderRow struct {
-		Name    string `parquet:"name=name, type=BYTE_ARRAY, logicaltype=STRING"`
-		NullCol *int32 `parquet:"name=null_col, type=INT32, logicaltype=UNKNOWN, repetitiontype=OPTIONAL"`
+	for id := range int32(4) {
+		r := row{ID: id + 1, List: []*int32{nil}}
+		if r.ID == 2 {
+			r.Null, r.Interval, r.List = common.ToPtr(int32(42)), common.ToPtr([]byte("abcdefghijkl")), []*int32{nil, common.ToPtr(int32(7))}
+		}
+		require.NoError(t, pw.Write(ctx, r))
 	}
-
-	fr := bytes.NewReader(patched)
-	pr, err := NewParquetReader(context.Background(), fr, fr.Size(), new(ReaderRow), WithNP(1))
-	require.NoError(t, err)
-	defer func() { require.NoError(t, pr.ReadStop(context.Background())) }()
-
-	rows := make([]ReaderRow, 1)
-	require.NoError(t, pr.Read(context.Background(), &rows))
-	require.Equal(t, "foo", rows[0].Name)
-	require.NotNil(t, rows[0].NullCol)
-	require.Equal(t, int32(42), *rows[0].NullCol)
+	require.NoError(t, pw.WriteStop(ctx))
+	return withFooter(t, buf.Bytes(), func(footer *format.FileMetaData) {
+		for _, se := range footer.Schema {
+			switch se.Name {
+			case "interval":
+				// parquet-java marks its INTERVAL columns this way.
+				se.ConvertedType = common.ToPtr(format.ConvertedType_INTERVAL)
+				fallthrough
+			case "null", "element":
+				se.LogicalType = &format.LogicalType{UNKNOWN: format.NewNullType()}
+			}
+		}
+	})
 }
 
-// patchSchemaElementUnknown rewrites the Thrift footer of a parquet byte slice,
-// setting LogicalType.UNKNOWN on the schema element named columnName.
-func patchSchemaElementUnknown(data []byte, columnName string) ([]byte, error) {
-	if len(data) < 12 {
-		return nil, fmt.Errorf("data too short to be a parquet file")
+func TestReadUnknownLogicalTypeStoredValue(t *testing.T) {
+	type nullRow struct {
+		ID   int32  `parquet:"name=id, type=INT32"`
+		Null *int32 `parquet:"name=null, type=INT32, logicaltype=UNKNOWN, repetitiontype=OPTIONAL"`
 	}
-	// Footer length sits at data[len-8:len-4]; trailing magic is data[len-4:].
-	footerLen := int(binary.LittleEndian.Uint32(data[len(data)-8 : len(data)-4]))
-	footerStart := len(data) - 8 - footerLen
-	if footerStart < 4 {
-		return nil, fmt.Errorf("computed footer start %d is out of range", footerStart)
+	type plainRow struct {
+		Null *int32 `parquet:"name=null, type=INT32"`
 	}
+	type intervalRow struct {
+		Interval *[]byte `parquet:"name=interval, type=FIXED_LEN_BYTE_ARRAY, length=12"`
+	}
+	type listRow struct {
+		List []*int32 `parquet:"name=list, type=LIST, valuetype=INT32"`
+	}
+	type idRow struct {
+		ID int32 `parquet:"name=id, type=INT32"`
+	}
+	data := unknownValuesFile(t)
+	for _, tc := range []struct {
+		name   string
+		column string // empty for a projection that leaves the values out
+		first  any    // rows 1 and 2
+		second any    // rows 3 and 4
+	}{
+		{"int32", "null", []nullRow{{ID: 1}, {2, common.ToPtr(int32(42))}}, []nullRow{{ID: 3}, {ID: 4}}},
+		{"requested_without_annotation", "null", []plainRow{{}, {common.ToPtr(int32(42))}}, []plainRow{{}, {}}},
+		{"parquet_java_interval", "interval", []intervalRow{{}, {common.ToPtr([]byte("abcdefghijkl"))}}, []intervalRow{{}, {}}},
+		{"list_element", "list.list.element", []listRow{{[]*int32{nil}}, {[]*int32{nil, common.ToPtr(int32(7))}}}, []listRow{{[]*int32{nil}}, {[]*int32{nil}}}},
+		{"column_not_read", "", []idRow{{1}, {2}}, []idRow{{3}, {4}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			rowType := reflect.TypeOf(tc.first)
+			pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), reflect.New(rowType.Elem()).Interface())
+			require.NoError(t, err)
+			defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
 
-	// Decode footer.
-	footerBytes := data[footerStart : len(data)-8]
-	footer := format.NewFileMetaData()
-	proto := thrift.NewTCompactProtocolConf(
-		thrift.NewTBufferedTransport(thrift.NewStreamTransportR(bytes.NewReader(footerBytes)), len(footerBytes)),
-		&thrift.TConfiguration{},
-	)
-	if err := footer.Read(context.TODO(), proto); err != nil {
-		return nil, fmt.Errorf("decode footer: %w", err)
+			read := func() (any, error) {
+				dst := reflect.New(rowType)
+				dst.Elem().Set(reflect.MakeSlice(rowType, 2, 2))
+				err := pr.Read(ctx, dst.Interface())
+				return dst.Elem().Interface(), err
+			}
+			rows, err := read()
+			require.Equal(t, tc.first, rows)
+			if tc.column == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, "column "+tc.column+": values stored in an UNKNOWN column, which allows only nulls")
+				require.ErrorIs(t, err, perr.ErrInvalidFile)
+				require.NotErrorIs(t, err, ErrResetRequired)
+				var unknown *perr.UnknownValueError
+				require.ErrorAs(t, err, &unknown)
+				require.Equal(t, []columnpath.Path{strings.Split(tc.column, ".")}, unknown.Columns)
+			}
+			rows, err = read()
+			require.NoError(t, err)
+			require.Equal(t, tc.second, rows)
+		})
 	}
+}
 
-	// Patch the target schema element.
-	for _, se := range footer.Schema {
-		if se.Name == columnName {
-			se.LogicalType = &format.LogicalType{UNKNOWN: format.NewNullType()}
-			break
-		}
-	}
+func TestReadByNumberUnknownLogicalTypeStoredValue(t *testing.T) {
+	ctx := t.Context()
+	data := unknownValuesFile(t)
+	pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), nil)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
 
-	// Re-encode footer.
-	ts := thrift.NewTSerializer()
-	ts.Protocol = thrift.NewTCompactProtocolFactoryConf(&thrift.TConfiguration{}).GetProtocol(ts.Transport)
-	newFooter, err := ts.Write(context.TODO(), footer)
-	if err != nil {
-		return nil, fmt.Errorf("encode footer: %w", err)
-	}
+	rows, err := pr.ReadByNumber(ctx, 2)
+	require.ErrorIs(t, err, perr.ErrInvalidFile)
+	require.EqualError(t, err, "columns null, interval, list.list.element: values stored in UNKNOWN columns, which allow only nulls")
+	var unknown *perr.UnknownValueError
+	require.ErrorAs(t, err, &unknown)
+	require.Equal(t, []columnpath.Path{{"null"}, {"interval"}, {"list", "list", "element"}}, unknown.Columns)
+	require.Len(t, rows, 2)
+	got := reflect.ValueOf(rows[1])
+	require.Equal(t, common.ToPtr(int32(42)), got.FieldByName("Null").Interface())
+	require.Equal(t, common.ToPtr([]byte("abcdefghijkl")), got.FieldByName("Interval").Interface())
 
-	// Reconstruct: original data up to old footer + new footer + length + magic.
-	out := make([]byte, 0, footerStart+len(newFooter)+8)
-	out = append(out, data[:footerStart]...)
-	out = append(out, newFooter...)
-	lenBuf := make([]byte, 4)
-	binary.LittleEndian.PutUint32(lenBuf, uint32(len(newFooter)))
-	out = append(out, lenBuf...)
-	out = append(out, []byte("PAR1")...)
-	return out, nil
+	rows, err = pr.ReadByNumber(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
 }
 
 func TestParquetReader_Reset_AfterReadAll(t *testing.T) {

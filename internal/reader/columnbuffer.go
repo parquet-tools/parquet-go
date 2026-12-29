@@ -46,6 +46,7 @@ type ColumnBufferType struct {
 	caseInsensitive bool
 	fileSchema      func() *schema.SchemaHandler // footer schema lookup
 	leafOrdinal     int                          // position of the file leaf read, and of its chunk in each row group
+	onlyNulls       bool                         // the file marks the leaf UNKNOWN
 
 	// dataTableNumRowsNormalized records that DataTableNumRows got its one-time increment to the
 	// real count, so calls past the end or a skip then read cannot add phantom rows.

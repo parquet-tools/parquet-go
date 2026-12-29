@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
@@ -222,7 +223,7 @@ func (pr *ParquetReader) skipColumn(leaf int, num int64) error {
 	return nil
 }
 
-// ReadColumn reads up to num rows of the leaf column at index in the reader schema, using ctx. See [ErrResetRequired] for cursor recovery.
+// ReadColumn reads up to num rows of the leaf column at index in the reader schema, using ctx; a [perr.UnknownValueError] comes with the values. See [ErrResetRequired] for cursor recovery.
 func (pr *ParquetReader) ReadColumn(ctx context.Context, index int32, num int64) (values []any, rls, dls []int32, err error) {
 	if err := pr.setCursorContext(ctx); err != nil {
 		return nil, nil, nil, err
@@ -254,5 +255,8 @@ func (pr *ParquetReader) readColumn(leaf int, num int64) (values []any, rls, dls
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return values, table.RepetitionLevels, table.DefinitionLevels, nil
+	if cb.forbidsAny(values) {
+		err = &perr.UnknownValueError{Columns: []columnpath.Path{schema.ColumnPath(pr.SchemaHandler, cb.index)}}
+	}
+	return values, table.RepetitionLevels, table.DefinitionLevels, err
 }

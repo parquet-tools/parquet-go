@@ -269,16 +269,18 @@ func hiddenChunkPath(chunk *format.ColumnChunk) []string {
 	return chunk.CryptoMetadata.ENCRYPTION_WITH_COLUMN_KEY.GetPathInSchema()
 }
 
-// validateFileLeaf rejects a file column whose declared parameters give its values no defined meaning.
+// validateFileLeaf rejects a file column whose declared parameters give its values no defined meaning, and notes one that allows only nulls.
 func (cbt *ColumnBufferType) validateFileLeaf() error {
 	// The file's schema handler has dropped the annotations readers ignore, so check the footer's own element.
 	leaves := schema.Leaves(cbt.fileSchema())
 	if cbt.leafOrdinal < 0 || cbt.leafOrdinal >= len(leaves) {
 		return nil
 	}
-	if err := schema.ValidateLeafParameters(cbt.Footer.Schema[leaves[cbt.leafOrdinal]]); err != nil {
+	leaf := cbt.Footer.Schema[leaves[cbt.leafOrdinal]]
+	if err := schema.ValidateLeafParameters(leaf); err != nil {
 		return perr.Errorf(perr.ErrInvalidFile, "column %s: %w", columnDisplayName(cbt.SchemaHandler, cbt.index), err)
 	}
+	cbt.onlyNulls = leaf != nil && leaf.LogicalType != nil && leaf.LogicalType.UNKNOWN != nil
 	return nil
 }
 
