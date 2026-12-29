@@ -37,3 +37,7 @@ type RowError = perr.RowError
 // UnknownValueError reports columns the file marks UNKNOWN, which allows only nulls, but that hold values.
 // Unlike other read errors, it comes with everything read, including those values as stored, and the next read continues after it.
 type UnknownValueError = perr.UnknownValueError
+
+// ColumnTypeError reports a file column whose declared type the format rules out: a DECIMAL with a bad precision or scale,
+// an INTEGER with a bad bit width, or a FIXED_LEN_BYTE_ARRAY without a positive length. Leaving the column out reads the rest.
+type ColumnTypeError = perr.ColumnTypeError

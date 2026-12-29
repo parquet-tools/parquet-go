@@ -471,17 +471,26 @@ func writeUnknownValue(t *testing.T) []byte {
 	require.NoError(t, w.Close())
 
 	// The writer refuses such a value, so mark the column in the finished footer.
-	r, err := parquet.NewColumnReader(ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	return withFooter(t, buf.Bytes(), func(footer *format.FileMetaData) {
+		footer.Schema[2].LogicalType = &format.LogicalType{UNKNOWN: format.NewNullType()}
+	})
+}
+
+// withFooter returns data, an unencrypted file, with its footer replaced by what change makes of it.
+func withFooter(t *testing.T, data []byte, change func(*format.FileMetaData)) []byte {
+	t.Helper()
+	ctx := t.Context()
+	r, err := parquet.NewColumnReader(ctx, bytes.NewReader(data), int64(len(data)))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, r.Close()) }()
 	size, err := r.GetFooterSize(ctx)
 	require.NoError(t, err)
-	r.Footer().Schema[2].LogicalType = &format.LogicalType{UNKNOWN: format.NewNullType()}
+	change(r.Footer())
 	footer := thrift.NewTMemoryBuffer()
 	require.NoError(t, r.Footer().Write(ctx, thrift.NewTCompactProtocolConf(footer, nil)))
-	data := append(buf.Bytes()[:buf.Len()-8-int(size)], footer.Bytes()...)
-	data = binary.LittleEndian.AppendUint32(data, uint32(footer.Len()))
-	return append(data, "PAR1"...)
+	out := append(bytes.Clone(data[:len(data)-8-int(size)]), footer.Bytes()...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(footer.Len()))
+	return append(out, "PAR1"...)
 }
 
 func testReaderUnknownValue[T any](t *testing.T, toRow func(T) unknownValueRow) {

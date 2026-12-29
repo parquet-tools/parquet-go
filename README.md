@@ -453,7 +453,7 @@ Some declarations leave a column's values without a defined meaning, and those a
 - an `INTEGER` whose bit width is not 8, 16, 32 or 64;
 - a `FIXED_LEN_BYTE_ARRAY` without a positive length.
 
-A `Reader` that selects such a column of a file fails to open with an error matching `parquet.ErrInvalidFile`. A `ColumnReader` opens and fails only when it reads that column, so the footer and the other columns stay available.
+A `Reader` that selects such a column of a file fails to open with a `*parquet.ColumnTypeError`, which holds the column's path and matches `parquet.ErrInvalidFile`; opening it with a schema that leaves the column out reads the rest. A `ColumnReader` opens and fails with that error only when it reads the column, so the footer and the other columns stay available.
 
 | Logical Type | Primitive Type | Inferred Go type |
 | --- | --- | --- |
@@ -1094,7 +1094,7 @@ The columns of a valid file all hold the same number of rows. If `Read` finds co
 
 A closed reader rejects reads, skips, `Reset`, and `SetSchemaFromJSON` with a `reader closed` error, and a `Reader` drops the rows it had buffered. Metadata, index, Bloom filter, and page inspection methods keep working through the caller's file handle, and closing a closed reader returns nil.
 
-Use `errors.Is` to identify `parquet.ErrInvalidFile`, `ErrUnsupported`, `ErrSchemaMismatch`, `ErrInvalidOption`, `ErrDecryption`, `ErrMissingKey`, `ErrWriterClosed`, and `ErrIncompleteFile`. Errors preserve their diagnostic messages and underlying causes.
+Use `errors.Is` to identify `parquet.ErrInvalidFile`, `ErrUnsupported`, `ErrSchemaMismatch`, `ErrInvalidOption`, `ErrDecryption`, `ErrMissingKey`, `ErrWriterClosed`, and `ErrIncompleteFile`. Two errors that match `ErrInvalidFile` also say which columns are at fault, for use with `errors.As`: `*parquet.ColumnTypeError` for a column that cannot be read because of its declared type, and `*parquet.UnknownValueError` for `UNKNOWN` columns that hold values. Errors preserve their diagnostic messages and underlying causes.
 
 If a read, skip, or reset fails, check `errors.Is(err, parquet.ErrResetRequired)` first. When it matches, the failing call also reports the underlying cause. Later calls that the failure blocks return `ErrResetRequired`:
 
