@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/encoding"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
@@ -142,7 +144,7 @@ func TestPageDecoderMalformedLevelsAndValues(t *testing.T) {
 		{"truncated definition run", format.FieldRepetitionType_OPTIONAL, []byte{1, 0, 0, 0, 2}, format.Encoding_PLAIN, "read definition levels"},
 		{"truncated repetition run", format.FieldRepetitionType_REPEATED, []byte{1, 0, 0, 0, 2, 2, 0, 0, 0, 2, 1}, format.Encoding_PLAIN, "read repetition levels"},
 		{"repetition level out of range", format.FieldRepetitionType_REPEATED, []byte{2, 0, 0, 0, 2, 2, 2, 0, 0, 0, 2, 1}, format.Encoding_PLAIN, "page level out of range"},
-		{"unknown encoding", format.FieldRepetitionType_REQUIRED, nil, format.Encoding(-1), "unknown Encoding"},
+		{"unknown encoding", format.FieldRepetitionType_REQUIRED, nil, format.Encoding(-1), "unsupported encoding -1"},
 		{"missing value", format.FieldRepetitionType_REQUIRED, nil, format.Encoding_PLAIN, "read data page values"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -401,9 +403,10 @@ func TestPageDecoderV1LevelEncodings(t *testing.T) {
 			numValues int32
 			want      string
 		}{
-			{"plain_rep", format.Encoding_PLAIN, format.Encoding_RLE, 1, "read repetition levels: unsupported level encoding: PLAIN"},
-			{"plain_def", format.Encoding_BIT_PACKED, format.Encoding_PLAIN, 0, "read definition levels: unsupported level encoding: PLAIN"},
-			{"delta_def", format.Encoding_BIT_PACKED, format.Encoding_DELTA_BINARY_PACKED, 0, "read definition levels: unsupported level encoding: DELTA_BINARY_PACKED"},
+			{"plain_rep", format.Encoding_PLAIN, format.Encoding_RLE, 1, "read repetition levels: invalid level encoding: PLAIN"},
+			{"plain_def", format.Encoding_BIT_PACKED, format.Encoding_PLAIN, 0, "read definition levels: invalid level encoding: PLAIN"},
+			{"delta_def", format.Encoding_BIT_PACKED, format.Encoding_DELTA_BINARY_PACKED, 0, "read definition levels: invalid level encoding: DELTA_BINARY_PACKED"},
+			{"future_def", format.Encoding_BIT_PACKED, format.Encoding(99), 0, "read definition levels: unsupported level encoding 99"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				p := NewDataPage()
@@ -415,6 +418,7 @@ func TestPageDecoderV1LevelEncodings(t *testing.T) {
 				p.Header.DataPageHeader.DefinitionLevelEncoding = tc.defEnc
 				err := p.initDecoder(nil, nil, sh, int64(tc.numValues))
 				require.ErrorContains(t, err, tc.want)
+				require.Equal(t, tc.name == "future_def", errors.Is(err, perr.ErrUnsupported))
 			})
 		}
 	})

@@ -545,12 +545,19 @@ func TestEnforceUTF8Read(t *testing.T) {
 	require.NoError(t, r.Close())
 	c, err := parquet.NewColumnReader(ctx, bytes.NewReader(buf.Bytes()), size, opts...)
 	require.NoError(t, err)
+	text := []error{&parquet.TextError{Column: parquet.ColumnPath{"text"}}}
 	_, _, _, err = c.ReadColumn(ctx, leafAt(c.Schema(), 0), 1)
 	require.ErrorIs(t, err, parquet.ErrUnrenderable)
+	require.Equal(t, text, formatErrorParts(err))
 	_, err = c.ReadDictionaryPageValues(ctx, 0, 0)
 	require.ErrorIs(t, err, parquet.ErrUnrenderable)
+	require.Equal(t, text, formatErrorParts(err))
 	_, _, err = c.DecodeStatisticsMinMax(c.Footer().Schema[1], c.Footer().RowGroups[0].Columns[0].MetaData.Statistics)
 	require.ErrorIs(t, err, parquet.ErrUnrenderable)
+	require.Equal(t, text, formatErrorParts(err))
+	_, err = c.ReadColumnIndex(ctx, 0, 0)
+	require.ErrorIs(t, err, parquet.ErrUnrenderable)
+	require.Equal(t, []error{&parquet.IndexError{Column: parquet.ColumnPath{"text"}}}, formatErrorParts(err))
 	require.NoError(t, c.Close())
 }
 

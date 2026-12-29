@@ -7,39 +7,19 @@ import (
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/layout"
-	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 // ReadPageForSkip reads the next raw page during a skip; an empty chunk adds its nulls and returns no page.
 func (cbt *ColumnBufferType) ReadPageForSkip() (*layout.Page, error) {
-	if err := cbt.context().Err(); err != nil {
+	if err := cbt.nextChunkWithValues(); err != nil {
 		return nil, err
 	}
-	for cbt.ChunkHeader == nil || cbt.ChunkHeader.MetaData == nil || cbt.ChunkReadValues >= cbt.ChunkHeader.MetaData.NumValues {
-		// Current chunk is exhausted; advance to the next row group and retry.
-		if err := cbt.NextRowGroup(); err != nil {
-			if err == io.EOF {
-				return nil, errColumnExhausted
-			}
-			return nil, fmt.Errorf("move to next row group: %w", err)
-		}
-	}
 
-	if cbt.Reader != nil {
-		if err := cbt.Reader.requirePageDecryptor(cbt); err != nil {
-			return nil, fmt.Errorf("require page decryptor: %w", err)
-		}
-	}
-
-	// As in ReadPage, an untouched chunk with no bytes is empty and a partly read one is truncated;
-	// its null rows keep the one-less count that consumeExistingRows expects.
+	// Null rows keep the one-less count that consumeExistingRows expects.
 	if cbt.pendingPage == nil && cbt.emptyChunkAtCursor() {
-		if cbt.chunkReadStarted() {
-			return nil, perr.Errorf(perr.ErrInvalidFile, "truncated column chunk: %w", io.ErrUnexpectedEOF)
-		}
-		if err := cbt.appendNullChunk(); err != nil {
-			return nil, err
+		if err := cbt.readEmptyChunk(); err != nil {
+			return nil, cbt.chunkError(err)
 		}
 		// The skip spends these nulls before the next call opens the next row group; an empty last
 		// chunk ends the column directly, as NextRowGroup would normalize the one-less count.
@@ -49,7 +29,8 @@ func (cbt *ColumnBufferType) ReadPageForSkip() (*layout.Page, error) {
 		return nil, errColumnExhausted
 	}
 
-	return cbt.readRawPageForSkip()
+	page, err := cbt.readRawPageForSkip()
+	return page, cbt.pageError(err)
 }
 
 // readRawPageForSkip reads and merges the chunk's next raw page during a skip, for decoding on
@@ -61,17 +42,17 @@ func (cbt *ColumnBufferType) readRawPageForSkip() (*layout.Page, error) {
 		page, err = layout.ReadPageRawData(cbt.ThriftReader, cbt.SchemaHandler, cbt.index, cbt.readMetaData(), &cbt.PageReadOptions)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read page raw data: %w", pageError(err))
+		return nil, fmt.Errorf("read page raw data: %w", err)
 	}
 
 	numValues, numRows, err := page.GetRLDLFromRawData(cbt.SchemaHandler)
 	if err != nil {
-		return nil, fmt.Errorf("read repetition/definition levels: %w", pageError(err))
+		return nil, fmt.Errorf("read repetition/definition levels: %w", err)
 	}
 
 	if page.Header.GetType() == format.PageType_DICTIONARY_PAGE {
 		if err := page.GetValueFromRawData(); err != nil {
-			return nil, fmt.Errorf("decode dictionary page: %w", pageError(err))
+			return nil, fmt.Errorf("decode dictionary page: %w", err)
 		}
 		cbt.DictPage = page
 		return page, nil
@@ -190,7 +171,7 @@ func (cbt *ColumnBufferType) skipByReadingPages(num int64) (int64, error) {
 		}
 
 		if n, skipErr := cbt.skipPendingFlatRows(num); skipErr != nil {
-			return skipped, pageError(skipErr)
+			return skipped, cbt.pageError(skipErr)
 		} else if n > 0 {
 			skipped += n
 			num -= n
@@ -223,15 +204,8 @@ func (cbt *ColumnBufferType) skipByReadingPages(num int64) (int64, error) {
 	}
 
 	if page != nil {
-		if err = cbt.ensureIndexedDictionary(); err != nil {
-			return skipped, fmt.Errorf("load indexed dictionary: %w", err)
-		}
-		if err = page.GetValueFromRawData(); err != nil {
-			return skipped, fmt.Errorf("decode page values during skip: %w", pageError(err))
-		}
-
-		if err = page.Decode(cbt.DictPage); err != nil {
-			return skipped, fmt.Errorf("decode dictionary indices during skip: %w", pageError(err))
+		if err = cbt.decodePartlySkippedPage(page); err != nil {
+			return skipped, cbt.pageError(err)
 		}
 		i, j := len(cbt.DataTable.Values)-1, len(page.DataTable.Values)-1
 		for i >= 0 && j >= 0 {
@@ -248,6 +222,20 @@ func (cbt *ColumnBufferType) skipByReadingPages(num int64) (int64, error) {
 		cbt.DataTable.Merge(tmp)
 	}
 	return skipped + num, nil
+}
+
+// decodePartlySkippedPage decodes the values of a page read raw, whose last rows are not skipped.
+func (cbt *ColumnBufferType) decodePartlySkippedPage(page *layout.Page) error {
+	if err := cbt.ensureIndexedDictionary(); err != nil {
+		return fmt.Errorf("load indexed dictionary: %w", err)
+	}
+	if err := page.GetValueFromRawData(); err != nil {
+		return fmt.Errorf("decode page values during skip: %w", err)
+	}
+	if err := page.Decode(cbt.DictPage); err != nil {
+		return fmt.Errorf("decode dictionary indices during skip: %w", err)
+	}
+	return nil
 }
 
 // SkipRows skips up to num rows, whole row groups where possible, and returns how many it
@@ -271,7 +259,7 @@ func (cbt *ColumnBufferType) SkipRows(num int64) (int64, error) {
 		if err == io.EOF {
 			return originalNum - num, nil
 		}
-		return 0, fmt.Errorf("skip row groups: %w", err)
+		return 0, cbt.withColumn(fmt.Errorf("skip row groups: %w", err))
 	}
 
 	// Stop if the earlier phases skipped everything: skipByReadingPages(0) would read
@@ -281,7 +269,7 @@ func (cbt *ColumnBufferType) SkipRows(num int64) (int64, error) {
 	}
 
 	if skipped, used, indexErr := cbt.skipWithOffsetIndex(num); indexErr != nil {
-		return originalNum - num + skipped, fmt.Errorf("skip with offset index: %w", pageError(indexErr))
+		return originalNum - num + skipped, cbt.withColumn(fmt.Errorf("skip with offset index: %w", indexErr))
 	} else if used {
 		return originalNum - num + skipped, nil
 	}
@@ -292,7 +280,7 @@ func (cbt *ColumnBufferType) SkipRows(num int64) (int64, error) {
 	if num, err = cbt.skipByReadingPages(remaining); err != nil {
 		// skipByReadingPages returns the count it popped/discarded even on error, so the
 		// reported total reflects the cursor's real advance rather than dropping to zero.
-		return originalNum - remaining + num, fmt.Errorf("skip by reading pages: %w", err)
+		return originalNum - remaining + num, cbt.withColumn(fmt.Errorf("skip by reading pages: %w", err))
 	}
 
 	return originalNum - remaining + num, nil

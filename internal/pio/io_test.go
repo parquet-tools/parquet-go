@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 type ctxKey string
@@ -142,6 +145,40 @@ func TestReadAt(t *testing.T) {
 		require.Equal(t, "v", r.seenCtx.Value(ctxKey("k")))
 	})
 }
+
+func TestReadAtSourceError(t *testing.T) {
+	lost := errors.New("connection lost")
+	for name, tc := range map[string]struct {
+		n        int
+		err      error
+		want     error
+		external bool
+	}{
+		"end of source":                {n: 1, err: io.EOF, want: io.EOF},
+		"failure":                      {err: lost, want: lost, external: true},
+		"cut short":                    {n: 1, err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF, external: true},
+		"wrapped EOF":                  {n: 1, err: fmt.Errorf("get range: %w", io.EOF), want: io.ErrUnexpectedEOF, external: true},
+		"wrapped EOF after every byte": {n: 2, err: fmt.Errorf("get range: %w", io.EOF), want: io.EOF},
+		"cancelled, wrapped EOF":       {n: 1, err: errors.Join(context.Canceled, io.EOF), want: context.Canceled, external: true},
+		"nothing read":                 {want: io.ErrNoProgress, external: true},
+		"already marked":               {err: perr.Wrap(perr.ErrExternal, lost), want: lost, external: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, err := ReadAt(t.Context(), readerAtFunc(func([]byte, int64) (int, error) { return tc.n, tc.err }), make([]byte, 2), 0)
+			require.Equal(t, tc.n, n)
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, tc.external, errors.Is(err, perr.ErrExternal))
+			require.Equal(t, tc.want == io.EOF, errors.Is(err, io.EOF))
+			if tc.err != nil && tc.external {
+				require.ErrorContains(t, err, tc.err.Error())
+			}
+		})
+	}
+}
+
+type readerAtFunc func([]byte, int64) (int, error)
+
+func (f readerAtFunc) ReadAt(p []byte, off int64) (int, error) { return f(p, off) }
 
 func TestReadFullAt(t *testing.T) {
 	data := []byte("abcdefghij")

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/apache/thrift/lib/go/thrift"
 
@@ -60,12 +61,12 @@ func (p *positionTracker) Read(buf []byte) (n int, err error) {
 	return n, err
 }
 
-// decodeError tags err with the failed read behind it, which Thrift drops, or else as an invalid file.
+// decodeError tags err with the failed read behind it, if any, which Thrift drops.
 func (p *positionTracker) decodeError(err error) error {
 	if p.readErr != nil {
 		return perr.Wrap(p.readErr, err)
 	}
-	return perr.Wrap(perr.ErrInvalidFile, err)
+	return err
 }
 
 func (p *positionTracker) Write(buf []byte) (int, error) {
@@ -131,7 +132,7 @@ func readPageHeaderBounded(ctx context.Context, pFile io.ReadSeeker, offset, max
 	moduleLimit := maxPageSize
 	if maxRead >= 0 {
 		if maxRead <= 4 {
-			return nil, 0, perr.Errorf(perr.ErrInvalidFile, "encrypted page header at offset %d extends past column chunk end", offset)
+			return nil, 0, fmt.Errorf("encrypted page header extends past column chunk end")
 		}
 		chunkBodyLimit := maxRead - 4
 		if moduleLimit <= 0 || chunkBodyLimit < moduleLimit {
@@ -145,11 +146,11 @@ func readPageHeaderBounded(ctx context.Context, pFile io.ReadSeeker, offset, max
 				return nil, 0, fmt.Errorf("read encrypted page header module: %w", layout.PageSizeError(sizeErr.Size, maxPageSize))
 			}
 			if maxRead >= 0 && sizeErr.Size > maxRead-4 {
-				return nil, 0, perr.Errorf(perr.ErrInvalidFile, "encrypted page header at offset %d extends past column chunk end", offset)
+				return nil, 0, fmt.Errorf("encrypted page header extends past column chunk end")
 			}
 			return nil, 0, fmt.Errorf("read encrypted page header module: %w", layout.PageSizeError(sizeErr.Size, sizeErr.Limit))
 		}
-		return nil, 0, fmt.Errorf("read encrypted page header module: %w", pageError(err))
+		return nil, 0, fmt.Errorf("read encrypted page header module: %w", err)
 	}
 	pageHeader, err := layout.DecryptPageHeader(ctx, module, decryptor)
 	if err != nil {
@@ -159,31 +160,16 @@ func readPageHeaderBounded(ctx context.Context, pFile io.ReadSeeker, offset, max
 	return pageHeader, headerSize, nil
 }
 
-// checkCompressedPageSize rejects a plaintext page body that is negative or over maxPageSize.
-func checkCompressedPageSize(pageHeader *format.PageHeader, maxPageSize int64) error {
-	size := int64(pageHeader.CompressedPageSize)
-	if size < 0 {
-		return fmt.Errorf("negative compressed page size %d", size)
-	}
-	if size > maxPageSize {
-		return layout.PageSizeError(size, maxPageSize)
-	}
-	return nil
-}
-
 // pageBodyDiskSize returns a page body's size on disk, the compressed size or an encrypted module
 // with its 4-byte prefix, leaving the reader just past the body.
 func pageBodyDiskSize(r io.Reader, pageHeader *format.PageHeader, decryptor *layout.PageDecryptor, maxPageSize int64) (int64, error) {
 	if decryptor == nil {
 		// The body is skipped, not read, so only a negative size matters here.
-		if pageHeader.CompressedPageSize < 0 {
-			return 0, perr.Errorf(perr.ErrInvalidFile, "negative compressed page size %d", pageHeader.CompressedPageSize)
-		}
-		return int64(pageHeader.CompressedPageSize), nil
+		return int64(pageHeader.CompressedPageSize), layout.CheckPageSize(pageHeader, math.MaxInt64)
 	}
 	var lengthBuf [4]byte
 	if _, err := io.ReadFull(r, lengthBuf[:]); err != nil {
-		return 0, fmt.Errorf("read encrypted page body length: %w", pageError(err))
+		return 0, fmt.Errorf("read encrypted page body length: %w", err)
 	}
 	bodyLen := int64(binary.LittleEndian.Uint32(lengthBuf[:]))
 	if bodyLen < 0 || bodyLen > maxPageSize {
@@ -252,33 +238,33 @@ func ExtractPageHeaderInfo(pageHeader *format.PageHeader, offset int64, index in
 
 // checkPageValues returns the values a data page adds to its chunk, 0 for a page whose count is
 // missing, negative or over the remaining values, which it reports.
-func checkPageValues(pageHeader *format.PageHeader, offset, chunkValues, remaining int64) (int64, error) {
+func checkPageValues(pageHeader *format.PageHeader, chunkValues, remaining int64) (int64, error) {
 	var numValues int32
 	switch pageHeader.Type {
 	case format.PageType_DATA_PAGE:
 		if pageHeader.DataPageHeader == nil {
-			return 0, perr.Errorf(perr.ErrInvalidFile, "data page at offset %d missing DataPageHeader", offset)
+			return 0, fmt.Errorf("data page missing DataPageHeader")
 		}
 		numValues = pageHeader.DataPageHeader.NumValues
 	case format.PageType_DATA_PAGE_V2:
 		if pageHeader.DataPageHeaderV2 == nil {
-			return 0, perr.Errorf(perr.ErrInvalidFile, "data page v2 at offset %d missing DataPageHeaderV2", offset)
+			return 0, fmt.Errorf("data page v2 missing DataPageHeaderV2")
 		}
 		numValues = pageHeader.DataPageHeaderV2.NumValues
 	case format.PageType_DICTIONARY_PAGE:
 		if pageHeader.DictionaryPageHeader == nil {
-			return 0, perr.Errorf(perr.ErrInvalidFile, "dictionary page at offset %d missing DictionaryPageHeader", offset)
+			return 0, fmt.Errorf("dictionary page missing DictionaryPageHeader")
 		}
 		numValues = pageHeader.DictionaryPageHeader.NumValues
 	}
 	if numValues < 0 {
-		return 0, perr.Errorf(perr.ErrInvalidFile, "negative page value count %d at offset %d", numValues, offset)
+		return 0, fmt.Errorf("negative page value count %d", numValues)
 	}
 	if pageHeader.Type == format.PageType_DICTIONARY_PAGE {
 		return 0, nil
 	}
 	if int64(numValues) > remaining {
-		return 0, perr.Errorf(perr.ErrInvalidFile, "page at offset %d has %d values, column chunk has %d of %d left", offset, numValues, remaining, chunkValues)
+		return 0, fmt.Errorf("page has %d values, column chunk has %d of %d left", numValues, remaining, chunkValues)
 	}
 	return int64(numValues), nil
 }
@@ -289,21 +275,21 @@ func readChunkPageHeader(ctx context.Context, pFile io.ReadSeeker, offset, chunk
 	remaining := chunkEnd - offset
 	pageHeader, headerSize, err := readPageHeaderBounded(ctx, pFile, offset, remaining, decryptor, maxPageSize)
 	if err != nil {
-		return pageHeader, 0, fmt.Errorf("read page header at offset %d: %w", offset, err)
+		return pageHeader, 0, fmt.Errorf("read page header: %w", err)
 	}
 	bodyRemaining := remaining - headerSize
 	bodySize, err := pageBodyDiskSize(io.LimitReader(pFile, bodyRemaining), pageHeader, decryptor, maxPageSize)
 	if err != nil {
-		return pageHeader, 0, fmt.Errorf("read page body size at offset %d: %w", offset, err)
+		return pageHeader, 0, fmt.Errorf("read page body size: %w", err)
 	}
 	// Compare by subtraction before adding so offsets near math.MaxInt64 cannot wrap.
 	if bodySize > bodyRemaining {
-		return pageHeader, 0, perr.Errorf(perr.ErrInvalidFile, "page at offset %d extends past column chunk end %d", offset, chunkEnd)
+		return pageHeader, 0, fmt.Errorf("page extends past column chunk end %d", chunkEnd)
 	}
 	// Each page must advance the read offset; a non-positive step indicates a
 	// corrupt header and would otherwise loop forever re-reading the same bytes.
 	if headerSize+bodySize <= 0 {
-		return pageHeader, 0, perr.Errorf(perr.ErrInvalidFile, "non-advancing page at offset %d (header=%d, body=%d)", offset, headerSize, bodySize)
+		return pageHeader, 0, fmt.Errorf("non-advancing page (header=%d, body=%d)", headerSize, bodySize)
 	}
 	return pageHeader, offset + headerSize + bodySize, nil
 }
@@ -320,21 +306,34 @@ func joinPageErrors(countErr, err error) error {
 	}
 }
 
-// readAllPageHeaders reads a chunk's page headers, decrypting them with any decryptor, whose page
-// ordinal advances per data page so each AAD matches. An error comes with the pages that could be read.
-func readAllPageHeaders(ctx context.Context, pFile io.ReadSeeker, columnChunk *format.ColumnChunk, decryptor *layout.PageDecryptor, maxPageSize int64) ([]PageHeaderInfo, error) {
-	meta := columnChunk.MetaData
-	if meta == nil {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "column chunk metadata is nil")
+// inspectedChunk is a column chunk whose pages are read one by one, without decoding rows.
+type inspectedChunk struct {
+	chunkRef
+	column      *format.ColumnChunk
+	file        io.ReadSeeker
+	decryptor   *layout.PageDecryptor // nil for a plaintext chunk
+	maxPageSize int64
+}
+
+// pageRange returns the chunk's metadata and byte range.
+func (c *inspectedChunk) pageRange() (meta *format.ColumnMetaData, offset, end int64, err error) {
+	if meta = c.column.GetMetaData(); meta == nil {
+		return nil, 0, 0, c.chunkError(errNoChunkMetadata)
 	}
 	if meta.NumValues < 0 {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "negative column chunk value count %d", meta.NumValues)
+		return nil, 0, 0, c.chunkError(fmt.Errorf("negative column chunk value count %d", meta.NumValues))
 	}
-	if meta.NumValues == 0 {
+	offset, end, err = indexedChunkRange(meta)
+	return meta, offset, end, c.chunkError(err)
+}
+
+// readPageHeaders reads the chunk's page headers. The decryptor's page ordinal advances per data page so each AAD matches.
+// An error comes with the pages that could be read.
+func (c *inspectedChunk) readPageHeaders(ctx context.Context) ([]PageHeaderInfo, error) {
+	if c.column.GetMetaData() != nil && c.column.MetaData.NumValues == 0 {
 		return nil, nil
 	}
-
-	offset, chunkEnd, err := indexedChunkRange(meta)
+	meta, offset, chunkEnd, err := c.pageRange()
 	if err != nil {
 		return nil, err
 	}
@@ -344,39 +343,31 @@ func readAllPageHeaders(ctx context.Context, pFile io.ReadSeeker, columnChunk *f
 	remaining := meta.NumValues
 	// A bad count means the counts no longer say where the pages stop, so the chunk's end does.
 	for offset < chunkEnd && (remaining > 0 || countErr != nil) {
-		pageHeader, nextOffset, err := readChunkPageHeader(ctx, pFile, offset, chunkEnd, decryptor, maxPageSize)
+		pageHeader, nextOffset, err := readChunkPageHeader(ctx, c.file, offset, chunkEnd, c.decryptor, c.maxPageSize)
 		if pageHeader != nil {
 			pages = append(pages, ExtractPageHeaderInfo(pageHeader, offset, len(pages)))
-			numValues, valuesErr := checkPageValues(pageHeader, offset, meta.NumValues, remaining)
+			numValues, valuesErr := checkPageValues(pageHeader, meta.NumValues, remaining)
 			if countErr == nil {
-				countErr = valuesErr
+				countErr = c.pageError(offset, valuesErr)
 			}
 			remaining -= numValues
 		}
 		if err != nil {
-			return pages, joinPageErrors(countErr, err)
+			return pages, joinPageErrors(countErr, c.pageError(offset, err))
 		}
 		offset = nextOffset
-		advancePageOrdinal(decryptor, pageHeader)
+		advancePageOrdinal(c.decryptor, pageHeader)
 	}
 	if countErr == nil && remaining > 0 {
-		return pages, perr.Errorf(perr.ErrInvalidFile, "page offset %d reaches end of column chunk %d", offset, chunkEnd)
+		return pages, c.chunkError(fmt.Errorf("pages end at offset %d with %d of %d values missing", offset, remaining, meta.NumValues))
 	}
 	return pages, countErr
 }
 
-// readFirstDataPageHeader reads headers up to the first data page, decrypting with any decryptor;
-// the dictionary takes ordinal 0, so none advances before it. An error comes with the page if it was read.
-func readFirstDataPageHeader(ctx context.Context, pFile io.ReadSeeker, columnChunk *format.ColumnChunk, decryptor *layout.PageDecryptor, maxPageSize int64) (*PageHeaderInfo, error) {
-	meta := columnChunk.MetaData
-	if meta == nil {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "column chunk metadata is nil")
-	}
-	if meta.NumValues < 0 {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "negative column chunk value count %d", meta.NumValues)
-	}
-
-	offset, chunkEnd, err := indexedChunkRange(meta)
+// readFirstDataPageHeader reads headers up to the first data page; the dictionary takes ordinal 0, so none advances before it.
+// An error comes with the page if it was read.
+func (c *inspectedChunk) readFirstDataPageHeader(ctx context.Context) (*PageHeaderInfo, error) {
+	meta, offset, chunkEnd, err := c.pageRange()
 	if err != nil {
 		return nil, err
 	}
@@ -384,12 +375,13 @@ func readFirstDataPageHeader(ctx context.Context, pFile io.ReadSeeker, columnChu
 	var countErr error
 	// Read page headers sequentially until we find the first data page; pageIndex counts the pages walked, as GetAllPageHeaders numbers them.
 	for pageIndex := 0; offset < chunkEnd; pageIndex++ {
-		pageHeader, nextOffset, err := readChunkPageHeader(ctx, pFile, offset, chunkEnd, decryptor, maxPageSize)
+		pageHeader, nextOffset, err := readChunkPageHeader(ctx, c.file, offset, chunkEnd, c.decryptor, c.maxPageSize)
+		err = c.pageError(offset, err)
 		if pageHeader == nil {
 			return nil, joinPageErrors(countErr, err)
 		}
-		if _, valuesErr := checkPageValues(pageHeader, offset, meta.NumValues, meta.NumValues); countErr == nil {
-			countErr = valuesErr
+		if _, valuesErr := checkPageValues(pageHeader, meta.NumValues, meta.NumValues); countErr == nil {
+			countErr = c.pageError(offset, valuesErr)
 		}
 		switch pageHeader.Type {
 		case format.PageType_DATA_PAGE, format.PageType_DATA_PAGE_V2:
@@ -401,7 +393,7 @@ func readFirstDataPageHeader(ctx context.Context, pFile io.ReadSeeker, columnChu
 		}
 		offset = nextOffset
 	}
-	return nil, joinPageErrors(countErr, perr.Errorf(perr.ErrInvalidFile, "no data page found before column chunk end %d", chunkEnd))
+	return nil, joinPageErrors(countErr, c.chunkError(fmt.Errorf("no data page found before column chunk end %d", chunkEnd)))
 }
 
 // advancePageOrdinal advances the decryptor's page ordinal after a data page, as the writer does

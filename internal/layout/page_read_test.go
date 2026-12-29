@@ -16,7 +16,6 @@ import (
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/encoding"
-	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
@@ -756,10 +755,10 @@ func TestReadPage_SkipsOtherPageTypes(t *testing.T) {
 		"page type of a later format":   {pages: [][]byte{future, data}},
 		"several":                       {pages: [][]byte{index, future, empty, index, data}},
 		"valid CRC":                     {pages: [][]byte{withCRC, data}, opts: PageReadOptions{CRCMode: common.CRCStrict}},
-		"bad CRC":                       {pages: [][]byte{badCRC, data}, wantErr: "CRC validation failed", wantIs: perr.ErrInvalidFile},
+		"bad CRC":                       {pages: [][]byte{badCRC, data}, wantErr: "CRC validation failed", wantIs: ErrChecksum},
 		"bad CRC ignored":               {pages: [][]byte{badCRC, data}, opts: PageReadOptions{CRCMode: common.CRCIgnore}},
-		"no CRC where one is required":  {pages: [][]byte{index, data}, opts: PageReadOptions{CRCMode: common.CRCStrict}, wantErr: "CRC validation failed", wantIs: perr.ErrInvalidFile},
-		"negative size":                 {pages: [][]byte{negative, data}, wantErr: "skip page of type 1: negative compressed page size -1", wantIs: perr.ErrInvalidFile},
+		"no CRC where one is required":  {pages: [][]byte{index, data}, opts: PageReadOptions{CRCMode: common.CRCStrict}, wantErr: "CRC validation failed", wantIs: ErrChecksum},
+		"negative size":                 {pages: [][]byte{negative, data}, wantErr: "skip page of type 1: negative compressed page size -1"},
 		"over the page size limit":      {pages: [][]byte{large, data}, opts: PageReadOptions{MaxPageSize: 4}},
 		"body cut short":                {pages: [][]byte{index[:len(index)-1]}, wantErr: "skip page of type 1: read page body", wantIs: io.ErrUnexpectedEOF},
 		"body missing":                  {pages: [][]byte{missingBody}, wantErr: "skip page of type 1: read page body", wantIs: io.ErrUnexpectedEOF},

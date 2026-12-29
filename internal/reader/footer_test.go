@@ -225,7 +225,7 @@ func TestReadFooterRejectsMalformedTail(t *testing.T) {
 		},
 		"negative-row-group-rows": {
 			data:   rewriteFooter(t, valid, func(f *format.FileMetaData) { f.RowGroups[0].NumRows = -1 }),
-			errMsg: "row group 0 num_rows -1 is negative",
+			errMsg: "row group 0: num_rows -1 is negative",
 		},
 	}
 
@@ -544,9 +544,9 @@ func TestDecodeFooterError(t *testing.T) {
 			transport := thrift.NewStreamTransportR(iotest.ErrReader(cause))
 			protocol := thrift.NewTCompactProtocolConf(transport, nil)
 			pr := new(ParquetReader)
-			err := pr.decodeFooter(protocol)
+			err := footerError(pr.decodeFooter(protocol))
 			require.ErrorIs(t, err, cause)
-			require.ErrorContains(t, err, "read footer")
+			require.ErrorContains(t, err, "decode file metadata")
 			if cause == io.ErrUnexpectedEOF {
 				require.ErrorIs(t, err, perr.ErrInvalidFile)
 			} else {
@@ -569,11 +569,11 @@ func TestValidateRowCounts_ChunkChecks(t *testing.T) {
 				RowGroups: []*format.RowGroup{{
 					NumRows: 2,
 					Columns: []*format.ColumnChunk{{
-						MetaData: &format.ColumnMetaData{NumValues: -1, DataPageOffset: 4, TotalCompressedSize: 10},
+						MetaData: &format.ColumnMetaData{PathInSchema: []string{"a"}, NumValues: -1, DataPageOffset: 4, TotalCompressedSize: 10},
 					}},
 				}},
 			},
-			wantErr: "row group 0 column 0 num_values -1 is negative",
+			wantErr: "column a, row group 0: num_values -1 is negative",
 		},
 		"zero-num-values-nonempty-row-group": {
 			footer: &format.FileMetaData{
@@ -581,11 +581,11 @@ func TestValidateRowCounts_ChunkChecks(t *testing.T) {
 				RowGroups: []*format.RowGroup{{
 					NumRows: 2,
 					Columns: []*format.ColumnChunk{{
-						MetaData: &format.ColumnMetaData{NumValues: 0, DataPageOffset: 4, TotalCompressedSize: 10},
+						MetaData: &format.ColumnMetaData{PathInSchema: []string{"a"}, NumValues: 0, DataPageOffset: 4, TotalCompressedSize: 10},
 					}},
 				}},
 			},
-			wantErr: "row group 0 column 0 num_values is 0 for 2 rows",
+			wantErr: "column a, row group 0: num_values is 0 for 2 rows",
 		},
 		"zero-num-values-empty-row-group": {
 			footer: &format.FileMetaData{
@@ -654,9 +654,8 @@ func TestValidateRowCounts_ChunkChecks(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			err := validateRowCounts(tc.footer)
+			err := validateRowCounts(tc.footer, nil)
 			if tc.wantErr != "" {
-				require.ErrorIs(t, err, perr.ErrInvalidFile)
 				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}
@@ -677,11 +676,11 @@ func TestInvalidChunkNumValuesRejectedAtOpen(t *testing.T) {
 
 			_, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), new(storedPathRow), WithNP(1))
 			require.ErrorIs(t, err, perr.ErrInvalidFile)
-			require.ErrorContains(t, err, "row group 0 column 1 num_values")
+			require.ErrorContains(t, err, "column shoe_name, row group 0: num_values")
 
 			_, err = NewParquetColumnReader(ctx, bytes.NewReader(data), int64(len(data)), WithNP(1))
 			require.ErrorIs(t, err, perr.ErrInvalidFile)
-			require.ErrorContains(t, err, "row group 0 column 1 num_values")
+			require.ErrorContains(t, err, "column shoe_name, row group 0: num_values")
 		})
 	}
 }

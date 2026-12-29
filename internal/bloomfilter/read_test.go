@@ -6,10 +6,12 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/apache/thrift/lib/go/thrift"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/encryption"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 // serializeBloomFilter creates the on-disk bytes for a bloom filter (header + bitset).
@@ -344,6 +347,7 @@ func TestReadBloomFilterHeaderChecks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := ReadBloomFilter(ctx, bytes.NewReader(append(append([]byte{}, tc.header...), tc.follows...)), 0)
 			require.ErrorContains(t, err, tc.want)
+			require.Equal(t, strings.HasPrefix(name, "unsupported"), errors.Is(err, perr.ErrUnsupported))
 			if !tc.headerOnly {
 				return
 			}

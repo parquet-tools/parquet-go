@@ -11,6 +11,7 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/encryption"
 	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/pio"
+	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
 func (pr *ParquetReader) readEncryptedFooter(size uint32) error {
@@ -25,7 +26,7 @@ func (pr *ParquetReader) readEncryptedFooter(size uint32) error {
 		return fmt.Errorf("read file crypto metadata: %w", err)
 	}
 	if consumed >= len(section) {
-		return perr.Errorf(perr.ErrInvalidFile, "encrypted footer section missing encrypted footer")
+		return fmt.Errorf("encrypted footer section missing encrypted footer")
 	}
 
 	key, err := pr.resolveFooterKeyFromMetadata(fileCrypto.GetKeyMetadata())
@@ -80,7 +81,7 @@ func readFileMetaDataFromBytes(ctx context.Context, buf []byte) (*format.FileMet
 
 func (pr *ParquetReader) verifyPlaintextFooter(section []byte) error {
 	if len(section) < 28 {
-		return perr.Errorf(perr.ErrInvalidFile, "plaintext footer signature is missing")
+		return fmt.Errorf("plaintext footer signature is missing")
 	}
 	footerBytes := section[:len(section)-28]
 	signature := section[len(section)-28:]
@@ -134,7 +135,7 @@ func readColumnMetaDataFromBytes(ctx context.Context, buf []byte) (*format.Colum
 	return meta, nil
 }
 
-func (pr *ParquetReader) decryptEncryptedColumnMetadata() error {
+func (pr *ParquetReader) decryptEncryptedColumnMetadata(fileSchema *schema.SchemaHandler) error {
 	if pr.Footer == nil || pr.Footer.RowGroups == nil {
 		return nil
 	}
@@ -153,21 +154,21 @@ func (pr *ParquetReader) decryptEncryptedColumnMetadata() error {
 			rowGroupOrdinal = rowGroup.GetOrdinal()
 		}
 		for columnOrdinal, chunk := range rowGroup.GetColumns() {
-			if err := pr.decryptEncryptedColumnMetadataChunk(chunk, rowGroupIndex, int16(columnOrdinal), rowGroupOrdinal, aadParts); err != nil {
-				return fmt.Errorf("decrypt column metadata: %w", err)
+			if err := pr.decryptEncryptedColumnMetadataChunk(chunk, int16(columnOrdinal), rowGroupOrdinal, aadParts); err != nil {
+				return fmt.Errorf("%s: %w", perr.ChunkName(fileColumnPath(fileSchema, rowGroup.Columns, columnOrdinal), int32(rowGroupIndex)), err)
 			}
 		}
 	}
 	return nil
 }
 
-func (pr *ParquetReader) decryptEncryptedColumnMetadataChunk(chunk *format.ColumnChunk, rowGroupIndex int, columnOrdinal, rowGroupOrdinal int16, aadParts footerAADResolver) error {
+func (pr *ParquetReader) decryptEncryptedColumnMetadataChunk(chunk *format.ColumnChunk, columnOrdinal, rowGroupOrdinal int16, aadParts footerAADResolver) error {
 	if chunk == nil || !chunk.IsSetEncryptedColumnMetadata() {
 		return nil
 	}
 	key, err := pr.resolveOptionalColumnKey(chunk)
 	if err != nil {
-		return fmt.Errorf("row group %d column %d: %w", rowGroupIndex, columnOrdinal, err)
+		return err
 	}
 	if len(key) == 0 {
 		// Without a key the chunk keeps its redacted metadata, or a column-key chunk stays hidden until read.
@@ -175,26 +176,26 @@ func (pr *ParquetReader) decryptEncryptedColumnMetadataChunk(chunk *format.Colum
 			return nil
 		}
 		_, err := pr.resolveColumnKey(chunk)
-		return fmt.Errorf("row group %d column %d: %w", rowGroupIndex, columnOrdinal, err)
+		return err
 	}
 	// Resolve the AAD only once a key exists, so projections without keys need no
 	// AAD prefix; the value is cached for later metadata modules.
 	aadPrefix, aadFileUnique, err := aadParts()
 	if err != nil {
-		return fmt.Errorf("row group %d column %d: footer AAD: %w", rowGroupIndex, columnOrdinal, err)
+		return fmt.Errorf("footer AAD: %w", err)
 	}
 	module, err := encryption.DecodeModule(chunk.GetEncryptedColumnMetadata())
 	if err != nil {
-		return fmt.Errorf("row group %d column %d: decode module: %w", rowGroupIndex, columnOrdinal, err)
+		return fmt.Errorf("decode module: %w", err)
 	}
 	aad := encryption.AAD(aadPrefix, aadFileUnique, encryption.ModuleColumnMetaData, rowGroupOrdinal, columnOrdinal, 0)
 	plain, err := encryption.DecryptGCM(key, aad, module)
 	if err != nil {
-		return fmt.Errorf("row group %d column %d: decrypt: %w", rowGroupIndex, columnOrdinal, err)
+		return fmt.Errorf("decrypt: %w", err)
 	}
 	meta, err := readColumnMetaDataFromBytes(pr.context(), plain)
 	if err != nil {
-		return fmt.Errorf("row group %d column %d: read metadata: %w", rowGroupIndex, columnOrdinal, err)
+		return fmt.Errorf("read metadata: %w", err)
 	}
 	chunk.MetaData = meta
 	return nil

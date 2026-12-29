@@ -37,7 +37,7 @@ func NewParquetColumnReader(ctx context.Context, r io.ReaderAt, size int64, opts
 		return nil, fmt.Errorf("init coalesced reader: %w", err)
 	}
 	if err := res.ReadFooter(ctx); err != nil {
-		return nil, fmt.Errorf("read footer: %w", err)
+		return nil, err
 	}
 	res.ColumnBuffers = make(map[int]*ColumnBufferType)
 	res.SchemaHandler = res.fileSchemaHandler()
@@ -71,7 +71,7 @@ func (pr *ParquetReader) SkipRows(ctx context.Context, num int64) error {
 
 	started, err := pr.visitColumns(func(leaf int) error {
 		if _, err := pr.ColumnBuffers[leaf].SkipRows(num); err != nil {
-			return fmt.Errorf("skip rows for column %s: %w", pr.leafName(leaf), err)
+			return err
 		}
 		return nil
 	})
@@ -217,7 +217,7 @@ func (pr *ParquetReader) skipColumn(leaf int, num int64) error {
 		return ErrResetRequired
 	}
 	if _, err := cb.SkipRows(int64(num)); err != nil {
-		return pr.invalidateColumn(cb, fmt.Errorf("skip rows %v: %w", pr.leafName(leaf), err))
+		return pr.invalidateColumn(cb, err)
 	}
 
 	return nil
@@ -249,11 +249,11 @@ func (pr *ParquetReader) readColumn(leaf int, num int64) (values []any, rls, dls
 	}
 	table, _, rerr := cb.ReadRows(int64(num))
 	if rerr != nil {
-		return []any{}, []int32{}, []int32{}, pr.invalidateColumn(cb, fmt.Errorf("read rows %v: %w", pr.leafName(leaf), rerr))
+		return []any{}, []int32{}, []int32{}, pr.invalidateColumn(cb, rerr)
 	}
 	values, err = pr.inspectionValues(table.Values, pr.SchemaHandler.SchemaElements[cb.index])
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, &perr.TextError{Column: schema.ColumnPath(pr.SchemaHandler, cb.index), Err: err}
 	}
 	if cb.forbidsAny(values) {
 		err = &perr.UnknownValueError{Columns: []columnpath.Path{schema.ColumnPath(pr.SchemaHandler, cb.index)}}

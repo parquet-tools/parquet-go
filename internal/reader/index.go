@@ -34,18 +34,17 @@ func (pr *ParquetReader) ReadColumnIndex(ctx context.Context, rowGroupIndex, col
 		return nil, nil
 	}
 
-	buf, err := pr.readIndexModule(ctx, column, rowGroupOrdinal, columnOrdinal, column.GetColumnIndexOffset(), column.GetColumnIndexLength(), encryption.ModuleColumnIndex)
-	if err != nil {
-		return nil, fmt.Errorf("read column index module: %w", err)
-	}
 	index := format.NewColumnIndex()
-	if err := readCompactThrift(ctx, buf, index); err != nil {
-		return nil, fmt.Errorf("read column index: %w", err)
+	usable := true
+	err = pr.readIndexModule(ctx, index, column, rowGroupOrdinal, columnOrdinal, column.GetColumnIndexOffset(), column.GetColumnIndexLength(), encryption.ModuleColumnIndex)
+	if err == nil && leaf != nil {
+		usable, err = pr.validColumnIndexBounds(leaf, index)
 	}
-	if leaf != nil {
-		if ok, err := pr.validColumnIndexBounds(leaf, index); !ok {
-			return nil, err
-		}
+	if err != nil {
+		return nil, pr.fileChunk(rowGroupIndex, columnIndex).indexError(fmt.Errorf("read column index: %w", err))
+	}
+	if !usable {
+		return nil, nil
 	}
 	return index, nil
 }
@@ -63,7 +62,7 @@ func (pr *ParquetReader) validColumnIndexBounds(schemaElement *format.SchemaElem
 		stats.MinValue = index.MinValues[i]
 		stats.MaxValue = index.MaxValues[i]
 		if err := pr.validateBoundsUTF8(schemaElement, &stats); err != nil {
-			return false, fmt.Errorf("column index page %d: %w", i, err)
+			return false, fmt.Errorf("page %d: %w", i, err)
 		}
 		if valid {
 			min, max, err := schema.DecodeStatisticsMinMax(schemaElement, &stats)
@@ -101,13 +100,9 @@ func (pr *ParquetReader) readOffsetIndexWithContext(ctx context.Context, rowGrou
 		return nil, nil
 	}
 
-	buf, err := pr.readIndexModule(ctx, column, rowGroupOrdinal, columnOrdinal, column.GetOffsetIndexOffset(), column.GetOffsetIndexLength(), encryption.ModuleOffsetIndex)
-	if err != nil {
-		return nil, fmt.Errorf("read offset index module: %w", err)
-	}
 	index := format.NewOffsetIndex()
-	if err := readCompactThrift(ctx, buf, index); err != nil {
-		return nil, fmt.Errorf("read offset index: %w", err)
+	if err := pr.readIndexModule(ctx, index, column, rowGroupOrdinal, columnOrdinal, column.GetOffsetIndexOffset(), column.GetOffsetIndexLength(), encryption.ModuleOffsetIndex); err != nil {
+		return nil, pr.fileChunk(rowGroupIndex, columnIndex).indexError(fmt.Errorf("read offset index: %w", err))
 	}
 	return index, nil
 }
@@ -126,6 +121,9 @@ func (pr *ParquetReader) indexColumn(rowGroupIndex, columnIndex int) (*format.Co
 	if columnIndex < 0 || columnIndex >= len(rowGroup.Columns) {
 		return nil, 0, 0, fmt.Errorf("invalid column index: %d (valid range: 0-%d)", columnIndex, len(rowGroup.Columns)-1)
 	}
+	if rowGroup.Columns[columnIndex] == nil {
+		return nil, 0, 0, pr.fileChunk(rowGroupIndex, columnIndex).chunkError(errNoChunkMetadata)
+	}
 
 	rowGroupOrdinal := int16(rowGroupIndex)
 	if rowGroup.IsSetOrdinal() {
@@ -134,10 +132,22 @@ func (pr *ParquetReader) indexColumn(rowGroupIndex, columnIndex int) (*format.Co
 	return rowGroup.Columns[columnIndex], rowGroupOrdinal, int16(columnIndex), nil
 }
 
-func (pr *ParquetReader) readIndexModule(ctx context.Context, column *format.ColumnChunk, rowGroupOrdinal, columnOrdinal int16, offset int64, length int32, moduleType encryption.ModuleType) ([]byte, error) {
+// readIndexModule decodes index from the length bytes at offset, decrypting them first in an encrypted column.
+func (pr *ParquetReader) readIndexModule(ctx context.Context, index thriftReadable, column *format.ColumnChunk, rowGroupOrdinal, columnOrdinal int16, offset int64, length int32, moduleType encryption.ModuleType) error {
+	buf, err := pr.readIndexBytes(ctx, column, rowGroupOrdinal, columnOrdinal, offset, length, moduleType)
+	if err != nil {
+		return err
+	}
+	return readCompactThrift(ctx, buf, index)
+}
+
+func (pr *ParquetReader) readIndexBytes(ctx context.Context, column *format.ColumnChunk, rowGroupOrdinal, columnOrdinal int16, offset int64, length int32, moduleType encryption.ModuleType) ([]byte, error) {
 	r := pr.readerAt()
 	if r == nil {
-		return nil, fmt.Errorf("file reader is nil")
+		return nil, perr.Errorf(perr.ErrInvalidOption, "file reader is nil")
+	}
+	if err := checkSameFile(column); err != nil {
+		return nil, err
 	}
 
 	if column.GetCryptoMetadata() == nil {

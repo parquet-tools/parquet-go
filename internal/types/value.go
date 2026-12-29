@@ -182,7 +182,7 @@ func rawRenderValue(val any, pT format.Type, cT *format.ConvertedType, lT *forma
 	}
 }
 
-// ValidateTextValues checks non-null values in a decoded text column.
+// ValidateTextValues checks non-null values in a decoded text column; callers add its name to the error.
 func ValidateTextValues(se *format.SchemaElement, values []any) error {
 	if se == nil || !IsTextColumn(se.Type, se.ConvertedType, se.LogicalType) {
 		return nil
@@ -192,7 +192,7 @@ func ValidateTextValues(se *format.SchemaElement, values []any) error {
 			continue
 		}
 		if err := validateTextUTF8(v); err != nil {
-			return fmt.Errorf("column [%s]: %w", se.Name, err)
+			return err
 		}
 	}
 	return nil

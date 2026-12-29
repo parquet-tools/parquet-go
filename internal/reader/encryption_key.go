@@ -94,7 +94,7 @@ func (pr *ParquetReader) retrieveKeyFromMetadata(keyMetadata []byte) ([]byte, er
 		entry.key = append([]byte(nil), key...)
 	})
 	if entry.err != nil {
-		return nil, fmt.Errorf("retrieve key: %w", entry.err)
+		return nil, perr.Errorf(perr.ErrExternal, "retrieve key: %w", entry.err)
 	}
 	return append([]byte(nil), entry.key...), nil
 }
@@ -102,7 +102,7 @@ func (pr *ParquetReader) retrieveKeyFromMetadata(keyMetadata []byte) ([]byte, er
 func (pr *ParquetReader) resolveColumnKey(chunk *format.ColumnChunk) ([]byte, error) {
 	cryptoMeta := chunk.GetCryptoMetadata()
 	if cryptoMeta == nil {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "column crypto metadata is required")
+		return nil, fmt.Errorf("column crypto metadata is required")
 	}
 	if cryptoMeta.IsSetENCRYPTION_WITH_FOOTER_KEY() {
 		return pr.resolveFooterKey()
@@ -144,7 +144,7 @@ func (pr *ParquetReader) hiddenChunkError(chunk *format.ColumnChunk) error {
 func (pr *ParquetReader) resolveOptionalColumnKey(chunk *format.ColumnChunk) ([]byte, error) {
 	cryptoMeta := chunk.GetCryptoMetadata()
 	if cryptoMeta == nil {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "column crypto metadata is required")
+		return nil, fmt.Errorf("column crypto metadata is required")
 	}
 	if cryptoMeta.IsSetENCRYPTION_WITH_FOOTER_KEY() {
 		return pr.resolveOptionalFooterKeyFromMetadata(nil)

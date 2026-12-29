@@ -8,6 +8,7 @@ import (
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/encoding"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 // DefaultMaxDecodedBatchBytes bounds byte-array output returned per batch, not peak memory; DELTA_BYTE_ARRAY prefixes can outgrow the page.
@@ -117,7 +118,8 @@ func checkValueEncoding(method format.Encoding, dataType format.Type) error {
 		}
 		want = "FLOAT, DOUBLE, INT32, INT64 or FIXED_LEN_BYTE_ARRAY"
 	default:
-		return fmt.Errorf("unknown Encoding method: %v", method)
+		// Every encoding of this format version is above; the format lets later ones be added.
+		return perr.Errorf(perr.ErrUnsupported, "unsupported encoding %d", int32(method))
 	}
 	return fmt.Errorf("%v requires %s, not %v", method, want, dataType)
 }
@@ -187,7 +189,7 @@ func (d *valueDecoder) nextString() (any, error) {
 	}
 	size := int64(len(d.previous))
 	if size > d.budget {
-		return nil, fmt.Errorf("byte array of %d bytes exceeds remaining batch budget of %d bytes under the %d-byte limit (see reader.WithMaxDecodedBatchBytes)", size, d.budget, d.limit)
+		return nil, perr.Errorf(perr.ErrExternal, "byte array of %d bytes exceeds remaining batch budget of %d bytes under the %d-byte limit (see reader.WithMaxDecodedBatchBytes)", size, d.budget, d.limit)
 	}
 	d.budget -= size
 	d.last, d.lastAlloc, d.shared = string(d.previous), len(d.previous), true

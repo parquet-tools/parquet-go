@@ -237,8 +237,6 @@ func TestValidateIndexedSkipTarget(t *testing.T) {
 	require.Equal(t, int64(10), target.firstRow)
 	require.Equal(t, 2, target.pageCount)
 
-	_, err = validateIndexedSkipTarget(nil, validIndex(), 30, 15)
-	require.ErrorContains(t, err, "column metadata is nil")
 	_, err = validateIndexedSkipTarget(validMeta(), &format.OffsetIndex{}, 30, 15)
 	require.ErrorContains(t, err, "no page locations")
 	_, err = validateIndexedSkipTarget(validMeta(), validIndex(), 30, 30)
@@ -268,13 +266,13 @@ func TestValidateIndexedSkipTarget(t *testing.T) {
 
 func TestIndexedPageCursorErrors(t *testing.T) {
 	cb := &ColumnBufferType{}
-	_, err := cb.newIndexedTransport(-1, 1, true)
+	_, _, err := cb.newIndexedTransport(-1, 1, true)
 	require.ErrorContains(t, err, "negative offset")
 
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	cb = &ColumnBufferType{PageReadOptions: layout.PageReadOptions{Context: canceled}}
-	_, err = cb.newIndexedTransport(0, 1, true)
+	_, _, err = cb.newIndexedTransport(0, 1, true)
 	require.ErrorIs(t, err, context.Canceled)
 
 	dictionaryOffset := int64(5)

@@ -19,7 +19,7 @@ func (pr *ParquetReader) BloomFilterCheck(ctx context.Context, rowGroupIndex int
 		return false, err
 	}
 	// checked before the filter is looked for, so the answer does not depend on whether one was written
-	if err := pr.checkFixedWidth(columnDisplayName(pr.SchemaHandler, index), columnOrdinal, columnChunk.MetaData.GetType(), value); err != nil {
+	if err := pr.checkFixedWidth(pr.readerChunk(rowGroupIndex, index), columnOrdinal, columnChunk.MetaData.GetType(), value); err != nil {
 		return false, err
 	}
 	if !columnChunk.MetaData.IsSetBloomFilterOffset() {
@@ -29,7 +29,7 @@ func (pr *ParquetReader) BloomFilterCheck(ctx context.Context, rowGroupIndex int
 
 	filter, err := pr.readBloomFilterForColumn(rowGroupIndex, columnOrdinal, rg, columnChunk)
 	if err != nil {
-		return false, fmt.Errorf("read bloom filter: %w", err)
+		return false, pr.readerChunk(rowGroupIndex, index).indexError(fmt.Errorf("read bloom filter: %w", err))
 	}
 
 	hash, err := bloomfilter.HashValue(value, columnChunk.MetaData.GetType())
@@ -56,7 +56,7 @@ func (pr *ParquetReader) BloomFilterSize(ctx context.Context, rowGroupIndex int,
 	// Only the header is fetched: a bitset reaches 128MB, and an inventory walks every row group.
 	size, err := pr.readBloomFilterSizeForColumn(rowGroupIndex, columnOrdinal, rg, columnChunk)
 	if err != nil {
-		return 0, fmt.Errorf("read bloom filter: %w", err)
+		return 0, pr.readerChunk(rowGroupIndex, index).indexError(fmt.Errorf("read bloom filter: %w", err))
 	}
 	return size, nil
 }
@@ -71,11 +71,11 @@ func (pr *ParquetReader) locateColumnChunk(rowGroupIndex int, index int32) (*for
 		return nil, nil, 0, err
 	}
 	leaf := pr.columnSchema.leafOrdinal(pr.SchemaHandler, pr.fileSchemaHandler, index, pr.caseInsensitive)
-	i, err := locateChunk(rg.Columns, int64(rowGroupIndex), pr.fileSchemaHandler(), leaf, func(path []string) bool {
+	i, err := locateChunk(rg.Columns, pr.fileSchemaHandler(), leaf, func(path []string) bool {
 		return columnPathToIndex(pr.SchemaHandler, pr.fileSchemaHandler, path, pr.caseInsensitive) == index
 	})
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, 0, pr.readerChunk(rowGroupIndex, index).chunkError(err)
 	}
 	if i < 0 {
 		return nil, nil, 0, fmt.Errorf("column %s not found in row group %d", columnDisplayName(pr.SchemaHandler, index), rowGroupIndex)
@@ -87,7 +87,7 @@ func (pr *ParquetReader) locateColumnChunk(rowGroupIndex int, index int32) (*for
 }
 
 // checkFixedWidth rejects a byte value that is not as wide as its FIXED_LEN_BYTE_ARRAY or INT96 column.
-func (pr *ParquetReader) checkFixedWidth(column string, columnOrdinal int, pT format.Type, value any) error {
+func (pr *ParquetReader) checkFixedWidth(chunk chunkRef, columnOrdinal int, pT format.Type, value any) error {
 	var width int
 	switch pT {
 	case format.Type_INT96:
@@ -96,7 +96,7 @@ func (pr *ParquetReader) checkFixedWidth(column string, columnOrdinal int, pT fo
 		// The chunk ordinal identifies the leaf even when the reader reorders columns.
 		leaf := fileLeaf(pr.Footer, columnOrdinal)
 		if leaf == nil || leaf.GetType() != pT {
-			return fmt.Errorf("column [%s]: chunk %d has no FIXED_LEN_BYTE_ARRAY leaf in the file schema", column, columnOrdinal)
+			return chunk.chunkError(fmt.Errorf("chunk %d has no FIXED_LEN_BYTE_ARRAY leaf in the file schema", columnOrdinal))
 		}
 		width = int(leaf.GetTypeLength())
 	default:
@@ -113,7 +113,7 @@ func (pr *ParquetReader) checkFixedWidth(column string, columnOrdinal int, pT fo
 		return nil
 	}
 	if width > 0 && n != width {
-		return fmt.Errorf("column [%s]: %s value of length %d does not match column length %d", column, pT, n, width)
+		return fmt.Errorf("column %s: %s value of length %d does not match column length %d", chunk.column, pT, n, width)
 	}
 	return nil
 }
@@ -166,8 +166,8 @@ func (pr *ParquetReader) readBloomFilterSizeForColumn(rowGroupIndex, columnOrdin
 
 // bloomFilterLocation returns a column's bloom filter offset, and its decryption options when encrypted.
 func (pr *ParquetReader) bloomFilterLocation(rowGroupIndex, columnOrdinal int, rowGroup *format.RowGroup, columnChunk *format.ColumnChunk) (int64, *bloomfilter.ReadOptions, error) {
-	if columnChunk == nil || columnChunk.MetaData == nil {
-		return 0, nil, fmt.Errorf("column metadata is nil")
+	if err := checkSameFile(columnChunk); err != nil {
+		return 0, nil, err
 	}
 	offset := columnChunk.MetaData.GetBloomFilterOffset()
 	if columnChunk.GetCryptoMetadata() == nil {

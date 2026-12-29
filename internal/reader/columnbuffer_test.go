@@ -614,20 +614,20 @@ func TestNewColumnBufferFirstRowGroupErrorNamesColumn(t *testing.T) {
 	}{
 		"negative-compressed-size": {
 			md:      &format.ColumnMetaData{PathInSchema: []string{"b"}, TotalCompressedSize: -1},
-			wantErr: "column b: advance to first row group: column chunk compressed size is negative: -1",
+			wantErr: "advance to first row group: column b, row group 0: column chunk compressed size is negative: -1",
 		},
 		"negative-num-values": {
 			md:      &format.ColumnMetaData{PathInSchema: []string{"b"}, NumValues: -1, TotalCompressedSize: 10},
-			wantErr: "column b: advance to first row group: column chunk num_values is negative: -1",
+			wantErr: "advance to first row group: column b, row group 0: column chunk num_values is negative: -1",
 		},
 		"zero-num-values-nonempty-row-group": {
 			numRows: 2,
 			md:      &format.ColumnMetaData{PathInSchema: []string{"b"}, NumValues: 0, TotalCompressedSize: 10},
-			wantErr: "column b: advance to first row group: column chunk num_values is 0 for 2 rows",
+			wantErr: "advance to first row group: column b, row group 0: column chunk num_values is 0 for 2 rows",
 		},
 		"range-overflow": {
 			md:      &format.ColumnMetaData{PathInSchema: []string{"b"}, NumValues: 1, DataPageOffset: math.MaxInt64 - 5, TotalCompressedSize: 10},
-			wantErr: "column b: advance to first row group: column chunk range overflows int64",
+			wantErr: "advance to first row group: column b, row group 0: column chunk range overflows int64",
 		},
 	}
 	for name, tc := range testCases {
@@ -836,22 +836,22 @@ func TestColumnChunksMatchByPositionErrors(t *testing.T) {
 	}{
 		"missing-chunk": {
 			mutate: func(rg *format.RowGroup) { rg.Columns = rg.Columns[:1] },
-			errMsg: "has 1 column chunks for 2 leaf columns",
+			errMsg: "row group has 1 column chunks for 2 leaf columns",
 		},
 		"extra-chunk": {
 			mutate: func(rg *format.RowGroup) { rg.Columns = append(rg.Columns, rg.Columns[1]) },
-			errMsg: "has 3 column chunks for 2 leaf columns",
+			errMsg: "row group has 3 column chunks for 2 leaf columns",
 		},
 		"nil-metadata": {
 			mutate: func(rg *format.RowGroup) { rg.Columns[1].MetaData = nil },
-			errMsg: "column chunk 1 has no metadata",
+			errMsg: "column chunk has no metadata",
 		},
 	}
 	for name, tc := range testCases {
 		for _, rowGroup := range []int{0, 1} {
 			t.Run(fmt.Sprintf("%s/row-group-%d", name, rowGroup), func(t *testing.T) {
 				data := writeStoredPathParquet(t, func(f *format.FileMetaData) { tc.mutate(f.RowGroups[rowGroup]) })
-				errMsg := fmt.Sprintf("row group %d %s", rowGroup, tc.errMsg)
+				errMsg := fmt.Sprintf("row group %d: %s", rowGroup, tc.errMsg)
 
 				pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), nil, WithNP(1))
 				if err == nil {

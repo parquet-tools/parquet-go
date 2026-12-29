@@ -42,6 +42,8 @@ type ColumnBufferType struct {
 
 	PageReadOptions layout.PageReadOptions
 	Reader          *ParquetReader
+	source          *columnBufferReader // what ThriftReader reads from
+	pageOffset      int64               // where the page read last starts
 
 	caseInsensitive bool
 	fileSchema      func() *schema.SchemaHandler // footer schema lookup
@@ -123,6 +125,7 @@ func newColumnBuffer(r io.ReaderAt, size int64, footer *format.FileMetaData, sch
 		caseInsensitive:  caseInsensitive,
 		fileSchema:       fileSchema,
 	}
+	res.PageReadOptions.StartPage = res.startPage
 
 	standalone := mapping == nil
 	if standalone {
@@ -151,7 +154,7 @@ func newColumnBuffer(r io.ReaderAt, size int64, footer *format.FileMetaData, sch
 	var hidden *deferredChunkError
 	if err := res.advanceRowGroup(); err != nil && err != io.EOF && !errors.As(err, &hidden) {
 		closeColumnBuffer(res)
-		return nil, fmt.Errorf("column %s: advance to first row group: %w", columnDisplayName(schemaHandler, index), err)
+		return nil, res.withColumn(fmt.Errorf("advance to first row group: %w", err))
 	}
 	return res, nil
 }
@@ -172,9 +175,13 @@ func (cbt *ColumnBufferType) chunkIndex(rowGroup int64) (int, error) {
 	if cbt.fileSchema != nil {
 		file = cbt.fileSchema()
 	}
-	return locateChunk(cbt.Footer.RowGroups[rowGroup].GetColumns(), rowGroup, file, cbt.leafOrdinal, func(path []string) bool {
+	i, err := locateChunk(cbt.Footer.RowGroups[rowGroup].GetColumns(), file, cbt.leafOrdinal, func(path []string) bool {
 		return columnPathToIndex(cbt.SchemaHandler, cbt.fileSchema, path, cbt.caseInsensitive) == cbt.index
 	})
+	if err != nil {
+		return i, chunkRef{column: schema.ColumnPath(cbt.SchemaHandler, cbt.index), rowGroup: int32(rowGroup)}.chunkError(err)
+	}
+	return i, nil
 }
 
 func (cbt *ColumnBufferType) advanceRowGroup() error {
@@ -207,13 +214,17 @@ func (cbt *ColumnBufferType) advanceRowGroup() error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("[NextRowGroup] %w", err)
+		return err
 	}
 	if i < 0 {
 		return perr.Errorf(perr.ErrSchemaMismatch, "[NextRowGroup] Column not found: %v", columnDisplayName(cbt.SchemaHandler, cbt.index))
 	}
 
-	rowGroup := rowGroups[cbt.RowGroupIndex-1]
+	return cbt.chunkError(cbt.openChunk(rowGroups[cbt.RowGroupIndex-1], i))
+}
+
+// openChunk points the cursor at the start of the chunk at position i of rowGroup.
+func (cbt *ColumnBufferType) openChunk(rowGroup *format.RowGroup, i int) error {
 	columnChunks := rowGroup.GetColumns()
 	cbt.ChunkHeader = columnChunks[i]
 	cbt.ColumnOrdinal = int16(i)
@@ -222,8 +233,8 @@ func (cbt *ColumnBufferType) advanceRowGroup() error {
 			return fmt.Errorf("configure page decryptor: %w", err)
 		}
 	}
-	if columnChunks[i].FilePath != nil && *columnChunks[i].FilePath != "" {
-		return perr.Errorf(perr.ErrUnsupported, "external column chunk %q is not supported", *columnChunks[i].FilePath)
+	if err := checkSameFile(columnChunks[i]); err != nil {
+		return err
 	}
 
 	offset := columnChunks[i].MetaData.DataPageOffset
@@ -231,7 +242,7 @@ func (cbt *ColumnBufferType) advanceRowGroup() error {
 		offset = *columnChunks[i].MetaData.DictionaryPageOffset
 	}
 	if offset < 0 {
-		return perr.Errorf(perr.ErrInvalidFile, "negative column chunk offset %d", offset)
+		return fmt.Errorf("negative column chunk offset %d", offset)
 	}
 
 	if cbt.ThriftReader != nil {
@@ -241,24 +252,23 @@ func (cbt *ColumnBufferType) advanceRowGroup() error {
 	meta := cbt.readMetaData()
 	chunkSize := meta.GetTotalCompressedSize()
 	if chunkSize == 0 && meta.GetNumValues() > 0 && meta.GetTotalUncompressedSize() != 0 {
-		return perr.Errorf(perr.ErrInvalidFile, "truncated column chunk: zero compressed bytes for uncompressed size %d: %w", meta.GetTotalUncompressedSize(), io.ErrUnexpectedEOF)
+		return fmt.Errorf("truncated column chunk: zero compressed bytes for uncompressed size %d: %w", meta.GetTotalUncompressedSize(), io.ErrUnexpectedEOF)
 	}
 	if chunkSize < 0 {
-		return perr.Errorf(perr.ErrInvalidFile, "column chunk compressed size is negative: %d", chunkSize)
+		return fmt.Errorf("column chunk compressed size is negative: %d", chunkSize)
 	}
 	// Defense in depth for callers that construct ColumnBufferType directly without validateRowCounts.
 	if meta.GetNumValues() < 0 {
-		return perr.Errorf(perr.ErrInvalidFile, "column chunk num_values is negative: %d", meta.GetNumValues())
+		return fmt.Errorf("column chunk num_values is negative: %d", meta.GetNumValues())
 	}
 	if rowGroup.GetNumRows() > 0 && meta.GetNumValues() == 0 {
-		return perr.Errorf(perr.ErrInvalidFile, "column chunk num_values is 0 for %d rows", rowGroup.GetNumRows())
+		return fmt.Errorf("column chunk num_values is 0 for %d rows", rowGroup.GetNumRows())
 	}
 	if offset > math.MaxInt64-chunkSize {
-		return perr.Errorf(perr.ErrInvalidFile, "column chunk range overflows int64: offset=%d size=%d", offset, chunkSize)
+		return fmt.Errorf("column chunk range overflows int64: offset=%d size=%d", offset, chunkSize)
 	}
-	thriftTransport := thrift.NewStreamTransportR(&columnBufferReader{buffer: cbt, offset: offset, remaining: chunkSize, endsChunk: true})
-	thriftReader := thrift.NewTBufferedTransport(thriftTransport, 4096)
-	cbt.ThriftReader = thriftReader
+	cbt.source = &columnBufferReader{buffer: cbt, offset: offset, remaining: chunkSize, endsChunk: true}
+	cbt.ThriftReader = newThriftReader(cbt.source)
 	cbt.ChunkReadValues = 0
 	cbt.DictPage = nil
 	cbt.pendingPage = nil

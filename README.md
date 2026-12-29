@@ -619,7 +619,7 @@ VARIANT metadata carries `offset_size_minus_one` in bits 6-7 of its header byte,
 
 Those files are still read. No header bit tells the two layouts apart, and bit 5 of a metadata header is reserved and ignored here as the format requires, so they are told apart by where they end: metadata must end at the end of its dictionary, and an object at the end of the value handed to it, and a reading with the wrong widths stops somewhere else. The older widths are tried only once the conforming ones have failed that test. Metadata carrying bytes after its dictionary is reported for the same reason, as a value carrying bytes after it already was.
 
-UTF-8 validation is opt-in. Pass `parquet.WithEnforceUTF8(true)` to a row or column reader, a writer, or a conversion helper to reject malformed text in `BYTE_ARRAY` columns annotated as `STRING`/`UTF8`, `JSON`, or `ENUM`. Errors wrap `parquet.ErrUnrenderable` and identify the first invalid byte. A rejected write leaves the row out of the file. A failed read consumes the requested batch. Readers use the file annotations even when a projection requests text as `[]byte`. They also validate dictionary entries, footer statistics and column index bounds. Binary columns preserve arbitrary bytes.
+UTF-8 validation is opt-in. Pass `parquet.WithEnforceUTF8(true)` to a row or column reader, a writer, or a conversion helper to reject malformed text in `BYTE_ARRAY` columns annotated as `STRING`/`UTF8`, `JSON`, or `ENUM`. Errors wrap `parquet.ErrUnrenderable` and identify the first invalid byte. From a reader, they are a `*parquet.TextError`, or a `*parquet.IndexError` for column index bounds. A rejected write leaves the row out of the file. A failed read consumes the requested batch. Readers use the file annotations even when a projection requests text as `[]byte`. They also validate dictionary entries, footer statistics and column index bounds. Binary columns preserve arbitrary bytes.
 
 With enforcement enabled, `JSONWriter` deliberately validates the complete input document before schema projection, including object names and fields the schema does not select; it rejects invalid UTF-8 and unpaired Unicode escapes. Both JSON decoding paths reject a leading UTF-8 BOM. JSON numbers retain their exact text. Go 1.27 uses standard-library jsonv2; Go 1.25 and 1.26 use a pinned, verified upstream commit compatible with Go 1.25 without requiring `GOEXPERIMENT`. Validation cannot recover bytes already replaced by an upstream JSON encoder. With enforcement off, existing conversion behavior is unchanged: malformed text bytes can survive conversion but are replaced by U+FFFD when `json.Marshal` encodes the string. Raw mode also keeps text columns as text and does not prevent that loss; neither mode silently switches malformed text to base64.
 
@@ -919,7 +919,7 @@ The maximum length applies only to these column types:
 
 The maximum length does not apply to any other logical or converted type, including annotated `FIXED_LEN_BYTE_ARRAY`, `ENUM`, `JSON`, `BSON`, `UUID`, `DECIMAL`, `FLOAT16`, `INTERVAL`, `GEOMETRY`, and `GEOGRAPHY`. Compact Parquet bounds must remain valid values of their logical type, which arbitrary prefix truncation cannot guarantee for those annotations.
 
-With `WithEnforceUTF8(true)`, both `DecodeStatisticsMinMax` and `ReadColumnIndex` report malformed text bounds as `ErrUnrenderable`. Null pages have no bounds to validate. Otherwise, invalid footer minimum and maximum bounds are independently treated as absent. A column index containing an invalid bound is ignored in full so malformed metadata cannot be used for page pruning. Bounds with unsupported logical ordering or validation, including `GEOMETRY` and `GEOGRAPHY`, are also treated as absent. Compact bounds for unannotated `BYTE_ARRAY` and `FIXED_LEN_BYTE_ARRAY` columns remain valid raw byte bounds.
+With `WithEnforceUTF8(true)`, both `DecodeStatisticsMinMax` and `ReadColumnIndex` report malformed text bounds as `ErrUnrenderable`, the first in a `*parquet.TextError`, whose `Column` has only the name in the schema element, and the second in a `*parquet.IndexError`. Null pages have no bounds to validate. Otherwise, invalid footer minimum and maximum bounds are independently treated as absent. A column index containing an invalid bound is ignored in full so malformed metadata cannot be used for page pruning. Bounds with unsupported logical ordering or validation, including `GEOMETRY` and `GEOGRAPHY`, are also treated as absent. Compact bounds for unannotated `BYTE_ARRAY` and `FIXED_LEN_BYTE_ARRAY` columns remain valid raw byte bounds.
 
 ## Compression Support
 
@@ -1072,7 +1072,7 @@ for _, header := range headers {
     fmt.Println(header.Offset, header.PageType, header.NumValues)
 }
 if err != nil {
-    return err // such as: page at offset 19 has 21 values, column chunk has 1 of 1 left
+    return err // such as: column a.b, row group 0, page at offset 19: page has 21 values, column chunk has 1 of 1 left
 }
 ```
 
@@ -1091,11 +1091,34 @@ If those were the last rows, the end shows only on the next call: `Read` returns
 
 `Rows` yields that error before the rows of its batch, then stops. The rows stay buffered, so ranging over `Rows` again yields them.
 
-The columns of a valid file all hold the same number of rows. If `Read` finds columns that do not, it returns an error matching both `ErrInvalidFile` and `ErrResetRequired`, rather than rows with values missing or taken from different rows.
+The columns of a valid file all hold the same number of rows. If `Read` finds columns that do not, it returns a `*parquet.ColumnChunkError` that also matches `ErrResetRequired`, rather than rows with values missing or taken from different rows.
 
 A closed reader rejects reads, skips, `Reset`, and `SetSchemaFromJSON` with a `reader closed` error, and a `Reader` drops the rows it had buffered. Metadata, index, Bloom filter, and page inspection methods keep working through the caller's file handle, and closing a closed reader returns nil.
 
-Use `errors.Is` to identify `parquet.ErrInvalidFile`, `ErrUnsupported`, `ErrSchemaMismatch`, `ErrInvalidOption`, `ErrDecryption`, `ErrMissingKey`, `ErrWriterClosed`, and `ErrIncompleteFile`. Two errors that match `ErrInvalidFile` also say which columns are at fault, for use with `errors.As`: `*parquet.ColumnTypeError` for a column that cannot be read because of its declared type, and `*parquet.UnknownValueError` for `UNKNOWN` columns that hold values. Errors preserve their diagnostic messages and underlying causes.
+Use `errors.Is` to identify `parquet.ErrInvalidFile`, `ErrUnsupported`, `ErrSchemaMismatch`, `ErrInvalidOption`, `ErrDecryption`, `ErrMissingKey`, `ErrWriterClosed`, and `ErrIncompleteFile`. Errors preserve their diagnostic messages and underlying causes.
+
+Every read error that matches `parquet.ErrInvalidFile` has one of the types below, for use with `errors.As`. The type says which part of the file is broken, and so what can still be read. Its fields say where that part is: `Column`, `RowGroup`, and, for a page, `Offset`, the position in the file where the page starts. `Column` is a path in the reader's `Schema()`, except from methods that take the position of a column chunk, such as `GetAllPageHeaders` and `ReadColumnIndex`. There it is a path in the file's schema, as the reader's schema may rename the column or leave it out.
+
+| Type | What is broken | What can still be read |
+|---|---|---|
+| `*parquet.FooterError` | The footer, including the schema and row counts in it | Nothing |
+| `*parquet.ColumnTypeError` | A column's declared type | The other columns |
+| `*parquet.ColumnChunkError` | A column chunk that is missing, cut short, or not where or what the footer says | The other columns, unless the row group is missing a chunk |
+| `*parquet.PageError` | A page's header, size, levels, encoding, or data | The other columns, and the column's earlier pages |
+| `*parquet.ChecksumError` | A page that does not match its CRC, or has none under `CRCStrict` | Everything, with `CRCIgnore` |
+| `*parquet.UnknownValueError` | `UNKNOWN` columns that hold values | Everything; the error comes with the values |
+| `*parquet.VariantError` | A `VARIANT` column whose shredded parts do not make up valid values | The other columns |
+| `*parquet.TextError` | A text column that is not UTF-8, under `WithEnforceUTF8(true)` | Everything, without that option |
+| `*parquet.IndexError` | A column index, offset index, or Bloom filter | All rows |
+
+```go
+var page *parquet.PageError
+if errors.As(err, &page) {
+    log.Printf("%s is broken in row group %d at byte %d: %v", page.Column, page.RowGroup, page.Offset, page.Err)
+}
+```
+
+An error does not match `ErrInvalidFile` if something else is to blame: the caller's `io.ReaderAt`, a key or the key retriever, a limit such as `WithMaxPageSize`, or a feature this library does not support, such as an encoding a later format version adds or a column chunk stored in another file. A file that ends too early and a connection that drops can both match `io.ErrUnexpectedEOF`, but only the first matches `ErrInvalidFile`.
 
 If a read, skip, or reset fails, check `errors.Is(err, parquet.ErrResetRequired)` first. When it matches, the failing call also reports the underlying cause. Later calls that the failure blocks return `ErrResetRequired`:
 
@@ -1184,7 +1207,7 @@ Reader validation is controlled with `parquet.WithCRCMode`.
 Mode behavior:
 
 - `parquet.CRCIgnore` skips validation, so a damaged page may be read without an error.
-- `parquet.CRCAuto` validates CRC when present and passes when absent. A mismatch fails the read with a `page CRC mismatch` error.
+- `parquet.CRCAuto` validates CRC when present and passes when absent. A mismatch fails the read with a `*parquet.ChecksumError`.
 - `parquet.CRCStrict` requires CRC on every page and validates it.
 
 Writer CRC computation is controlled with `parquet.WithWriteCRC`.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/encryption"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 // maxHeaderModuleBytes caps an encrypted header module at the Thrift message limit plus GCM's
@@ -126,13 +127,13 @@ func validateHeader(header *format.BloomFilterHeader) error {
 	}
 	// The format defines only these; a later variant would decode as an empty union.
 	if header.Algorithm == nil || !header.Algorithm.IsSetBLOCK() {
-		return fmt.Errorf("unsupported bloom filter algorithm %v", header.Algorithm)
+		return perr.Errorf(perr.ErrUnsupported, "unsupported bloom filter algorithm %v", header.Algorithm)
 	}
 	if header.Hash == nil || !header.Hash.IsSetXXHASH() {
-		return fmt.Errorf("unsupported bloom filter hash %v", header.Hash)
+		return perr.Errorf(perr.ErrUnsupported, "unsupported bloom filter hash %v", header.Hash)
 	}
 	if header.Compression == nil || !header.Compression.IsSetUNCOMPRESSED() {
-		return fmt.Errorf("unsupported bloom filter compression %v", header.Compression)
+		return perr.Errorf(perr.ErrUnsupported, "unsupported bloom filter compression %v", header.Compression)
 	}
 	return nil
 }

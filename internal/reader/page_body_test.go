@@ -132,7 +132,7 @@ func TestDecodeDictionaryPage(t *testing.T) {
 
 		_, err := decodeDictionaryPage([]byte{1, 2, 3}, pageHeader, format.Type_INT32, 0)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "unsupported encoding for dictionary")
+		require.Contains(t, err.Error(), "invalid dictionary page encoding")
 	})
 
 	t.Run("error - invalid data", func(t *testing.T) {
@@ -216,7 +216,7 @@ func TestDecodeDictionaryPage_NegativeCases(t *testing.T) {
 
 		_, err := decodeDictionaryPage([]byte{1, 2, 3}, pageHeader, format.Type_INT32, 0)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "unsupported encoding for dictionary")
+		require.Contains(t, err.Error(), "invalid dictionary page encoding")
 	})
 
 	t.Run("unsupported encoding - DELTA_BINARY_PACKED", func(t *testing.T) {
@@ -227,7 +227,7 @@ func TestDecodeDictionaryPage_NegativeCases(t *testing.T) {
 
 		_, err := decodeDictionaryPage([]byte{1, 2, 3}, pageHeader, format.Type_INT64, 0)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "unsupported encoding for dictionary")
+		require.Contains(t, err.Error(), "invalid dictionary page encoding")
 	})
 
 	t.Run("corrupt data - truncated", func(t *testing.T) {

@@ -35,10 +35,32 @@ func ReadAt(ctx context.Context, r io.ReaderAt, p []byte, off int64) (int, error
 	if len(p) == 0 {
 		return 0, nil
 	}
+	var n int
+	var err error
 	if rc, ok := r.(readerAtContext); ok {
-		return rc.ReadAtContext(ctx, p, off)
+		n, err = rc.ReadAtContext(ctx, p, off)
+	} else {
+		n, err = r.ReadAt(p, off)
 	}
-	return r.ReadAt(p, off)
+	if n == 0 && err == nil {
+		err = io.ErrNoProgress // unlike io.Reader, io.ReaderAt must return an error with every short read
+	}
+	return n, sourceError(err, n == len(p))
+}
+
+// sourceError marks a failed read as the source's, so that a file is not blamed for it. Only io.EOF itself is the end of the source:
+// network clients wrap it when a connection drops, which would otherwise look like a file that ends early.
+func sourceError(err error, readAll bool) error {
+	switch {
+	case err == nil, err == io.EOF, errors.Is(err, perr.ErrExternal):
+		return err
+	case !errors.Is(err, io.EOF):
+		return perr.Wrap(perr.ErrExternal, err)
+	case readAll:
+		return io.EOF
+	default:
+		return perr.Wrap(perr.ErrExternal, perr.EarlyEOF(err))
+	}
 }
 
 // ReadFullAt reads exactly len(p) bytes from r starting at off using ctx.
@@ -64,9 +86,6 @@ func ReadFullAt(ctx context.Context, r io.ReaderAt, p []byte, off int64) (int, e
 				return total, io.ErrUnexpectedEOF
 			}
 			return total, err
-		}
-		if n == 0 {
-			return total, io.ErrNoProgress
 		}
 	}
 	return total, nil

@@ -6,7 +6,25 @@ import (
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/encoding"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
+
+// CheckDictionaryEncoding rejects a dictionary page stored in any encoding but PLAIN, which PLAIN_DICTIONARY is an old name for.
+func CheckDictionaryEncoding(header *format.DictionaryPageHeader) error {
+	switch header.GetEncoding() {
+	case format.Encoding_PLAIN, format.Encoding_PLAIN_DICTIONARY:
+		return nil
+	}
+	return encodingError("dictionary page", header.GetEncoding())
+}
+
+// encodingError reports an encoding that place does not allow. One this version of the format does not define is unsupported, as later versions can add it.
+func encodingError(place string, stored format.Encoding) error {
+	if _, err := format.EncodingFromString(stored.String()); err != nil {
+		return perr.Errorf(perr.ErrUnsupported, "unsupported %s encoding %d", place, int32(stored))
+	}
+	return fmt.Errorf("invalid %s encoding: %v", place, stored)
+}
 
 // ReadDictionaryValues decodes count PLAIN dictionary entries, checking first that the data can hold them.
 func ReadDictionaryValues(reader *bytes.Reader, dataType format.Type, count int32, width uint64) ([]any, error) {

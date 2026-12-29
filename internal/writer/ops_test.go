@@ -220,7 +220,7 @@ func TestWrite_NilSchemaHandler(t *testing.T) {
 	err = pw.Write(context.Background(), "some data")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "schema handler not initialized")
-	require.ErrorIs(t, pw.WriteStop(t.Context()), perr.ErrInvalidFile)
+	require.ErrorIs(t, pw.WriteStop(t.Context()), perr.ErrInvalidOption)
 	require.False(t, pw.Stopped())
 }
 
