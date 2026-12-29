@@ -265,17 +265,17 @@ func TestDecodeDictionaryPage_NegativeCases(t *testing.T) {
 
 func TestCRCValidation_ValidFile(t *testing.T) {
 	testCases := map[string]struct {
-		mode CRCMode
+		opts []ReaderOption
 	}{
-		"ignore": {CRCIgnore},
-		"auto":   {CRCAuto},
-		"strict": {CRCStrict},
+		"default": {nil},
+		"ignore":  {[]ReaderOption{WithCRCMode(CRCIgnore)}},
+		"auto":    {[]ReaderOption{WithCRCMode(CRCAuto)}},
+		"strict":  {[]ReaderOption{WithCRCMode(CRCStrict)}},
 	}
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			pr, err := OpenFile(context.Background(), validCRCFile, nil,
-				WithNP(1), WithCRCMode(tc.mode))
+			pr, err := OpenFile(context.Background(), validCRCFile, nil, append([]ReaderOption{WithNP(1)}, tc.opts...)...)
 			require.NoError(t, err)
 			defer func() { _ = pr.ReadStop(context.Background()) }()
 
@@ -288,18 +288,19 @@ func TestCRCValidation_ValidFile(t *testing.T) {
 
 func TestCRCValidation_CorruptFile(t *testing.T) {
 	testCases := map[string]struct {
-		mode   CRCMode
+		opts   []ReaderOption
 		errMsg string
 	}{
-		"ignore": {CRCIgnore, ""},
-		"auto":   {CRCAuto, "CRC mismatch"},
-		"strict": {CRCStrict, "CRC mismatch"},
+		"default": {nil, "CRC mismatch"},
+		"unset":   {[]ReaderOption{WithCRCMode(*new(CRCMode))}, "CRC mismatch"},
+		"ignore":  {[]ReaderOption{WithCRCMode(CRCIgnore)}, ""},
+		"auto":    {[]ReaderOption{WithCRCMode(CRCAuto)}, "CRC mismatch"},
+		"strict":  {[]ReaderOption{WithCRCMode(CRCStrict)}, "CRC mismatch"},
 	}
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			pr, err := OpenFile(context.Background(), corruptCRCFile, nil,
-				WithNP(1), WithCRCMode(tc.mode))
+			pr, err := OpenFile(context.Background(), corruptCRCFile, nil, append([]ReaderOption{WithNP(1)}, tc.opts...)...)
 			require.NoError(t, err)
 			defer func() { _ = pr.ReadStop(context.Background()) }()
 

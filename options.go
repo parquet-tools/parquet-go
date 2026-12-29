@@ -277,7 +277,7 @@ func WithByteSlices(enabled bool) ReaderOption {
 	})
 }
 
-// WithCRCMode sets the CRC validation mode when reading pages.
+// WithCRCMode sets the CRC validation mode when reading pages. Default is CRCAuto.
 func WithCRCMode(mode CRCMode) ReaderOption {
 	return readerOptFunc(func(cfg *readerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, ireader.WithCRCMode(mode))

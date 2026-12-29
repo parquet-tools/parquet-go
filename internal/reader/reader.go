@@ -315,7 +315,7 @@ func newFileSchemaHandler(footer *format.FileMetaData) (*schema.SchemaHandler, e
 func (pr *ParquetReader) pageReadOptions(ctx context.Context, decryptor *layout.PageDecryptor) *layout.PageReadOptions {
 	return &layout.PageReadOptions{
 		Context:              ctx,
-		CRCMode:              common.CRCMode(pr.crcMode),
+		CRCMode:              pr.crcMode,
 		Compressor:           pr.compressor,
 		MaxPageSize:          pr.maxPageSize,
 		MaxDecodedBatchBytes: pr.maxDecodedBatchBytes,
