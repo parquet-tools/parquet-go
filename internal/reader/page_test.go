@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math"
 	"testing"
@@ -14,6 +15,8 @@ import (
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/encryption"
 	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/perr"
+	"github.com/parquet-tools/parquet-go/internal/pio"
 )
 
 const (
@@ -346,8 +349,7 @@ func TestReadFirstDataPageHeader_NegativeCases(t *testing.T) {
 	})
 }
 
-func TestReadAllPageHeaders_NilMetadata(t *testing.T) {
-	// Test readAllPageHeaders with nil metadata returns error
+func TestReadPageHeaders_NilMetadata(t *testing.T) {
 	buf := bytes.NewReader(bytes.Repeat([]byte{0}, 100))
 
 	// Create a column chunk with nil metadata
@@ -356,8 +358,11 @@ func TestReadAllPageHeaders_NilMetadata(t *testing.T) {
 	}
 
 	_, err := readAllPageHeaders(context.Background(), buf, cc, nil, layout.DefaultMaxPageSize)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "metadata is nil")
+	require.ErrorIs(t, err, perr.ErrInvalidFile)
+	require.ErrorContains(t, err, "metadata is nil")
+	_, err = readFirstDataPageHeader(context.Background(), buf, cc, nil, layout.DefaultMaxPageSize)
+	require.ErrorIs(t, err, perr.ErrInvalidFile)
+	require.ErrorContains(t, err, "metadata is nil")
 }
 
 // TestPageBodyDiskSize_NegativeCompressedSize checks that a negative compressed size, which fuzzing
@@ -513,9 +518,9 @@ func TestReadPageHeaders_BoundsAndNegativeCounts(t *testing.T) {
 			TotalCompressedSize: int64(len(raw)),
 		}}
 		_, err := readAllPageHeaders(ctx, bytes.NewReader(raw), cc, nil, layout.DefaultMaxPageSize)
-		require.ErrorContains(t, err, "exceeds column chunk value count")
+		require.ErrorContains(t, err, "page at offset 0 has 20 values, column chunk has 10 of 10 left")
 		_, err = readFirstDataPageHeader(ctx, bytes.NewReader(raw), cc, nil, layout.DefaultMaxPageSize)
-		require.ErrorContains(t, err, "exceeds column chunk value count")
+		require.ErrorContains(t, err, "page at offset 0 has 20 values, column chunk has 10 of 10 left")
 	})
 
 	t.Run("header_read_bounded_to_chunk_end", func(t *testing.T) {
@@ -639,6 +644,161 @@ func TestReadPageHeaders_BoundsAndNegativeCounts(t *testing.T) {
 		require.ErrorContains(t, err, "read encrypted page body length")
 		require.LessOrEqual(t, r.maxPos, chunkEnd)
 	})
+}
+
+// A broken chunk still lists the pages that could be read, next to the error saying what is wrong.
+func TestReadPageHeaders_PagesWithError(t *testing.T) {
+	page := func(h *format.PageHeader) []byte {
+		h.CompressedPageSize = 1
+		return append(serializeTestPageHeader(t, h), 0x00)
+	}
+	data := func(numValues int32) []byte {
+		return page(&format.PageHeader{Type: format.PageType_DATA_PAGE, DataPageHeader: &format.DataPageHeader{NumValues: numValues}})
+	}
+	dataV2 := func(numValues int32) []byte {
+		return page(&format.PageHeader{Type: format.PageType_DATA_PAGE_V2, DataPageHeaderV2: &format.DataPageHeaderV2{NumValues: numValues}})
+	}
+	dict := func(numValues int32) []byte {
+		return page(&format.PageHeader{Type: format.PageType_DICTIONARY_PAGE, DictionaryPageHeader: &format.DictionaryPageHeader{NumValues: numValues}})
+	}
+	index := page(&format.PageHeader{Type: format.PageType_INDEX_PAGE, IndexPageHeader: format.NewIndexPageHeader()})
+	noSubheader := page(&format.PageHeader{Type: format.PageType_DATA_PAGE})
+	negativeSize := serializeTestPageHeader(t, &format.PageHeader{
+		Type: format.PageType_DATA_PAGE, CompressedPageSize: -1, DataPageHeader: &format.DataPageHeader{NumValues: 2},
+	})
+	garbage := bytes.Repeat([]byte{0xFF}, 32)
+
+	const noFirst = math.MinInt32
+	for name, tc := range map[string]struct {
+		pages     [][]byte
+		cut       int // bytes the chunk leaves off its last page
+		numValues int64
+		want      []int32 // value counts of the listed pages
+		wantErrs  []string
+		notErr    string
+		first     int32
+		firstErr  string
+	}{
+		"valid":                         {pages: [][]byte{dict(3), data(2), dataV2(2)}, numValues: 4, want: []int32{3, 2, 2}, first: 2},
+		"stops at the value count":      {pages: [][]byte{data(2), garbage}, numValues: 2, want: []int32{2}, first: 2},
+		"negative dictionary count":     {pages: [][]byte{dict(-4), data(2)}, numValues: 2, want: []int32{-4, 2}, wantErrs: []string{"negative page value count -4 at offset 0"}, first: 2, firstErr: "negative page value count -4 at offset 0"},
+		"negative data count":           {pages: [][]byte{data(-4), data(2)}, numValues: 2, want: []int32{-4, 2}, wantErrs: []string{"negative page value count -4"}, first: -4, firstErr: "negative page value count -4"},
+		"count over the chunk's":        {pages: [][]byte{data(21), data(1)}, numValues: 1, want: []int32{21, 1}, wantErrs: []string{"page at offset 0 has 21 values, column chunk has 1 of 1 left"}, first: 21, firstErr: "page at offset 0 has 21 values, column chunk has 1 of 1 left"},
+		"count over what is left":       {pages: [][]byte{data(2), dataV2(2), data(1)}, numValues: 3, want: []int32{2, 2, 1}, wantErrs: []string{"has 2 values, column chunk has 1 of 3 left"}, first: 2},
+		"missing subheader":             {pages: [][]byte{noSubheader, data(2)}, numValues: 2, want: []int32{0, 2}, wantErrs: []string{"missing DataPageHeader"}, first: 0, firstErr: "missing DataPageHeader"},
+		"ends early":                    {pages: [][]byte{data(2)}, numValues: 3, want: []int32{2}, wantErrs: []string{"reaches end of column chunk"}, first: 2},
+		"no data page":                  {pages: [][]byte{dict(1), index}, numValues: 3, want: []int32{1, 0}, wantErrs: []string{"reaches end of column chunk"}, first: noFirst, firstErr: "no data page found"},
+		"undecodable header":            {pages: [][]byte{data(2), garbage}, numValues: 3, want: []int32{2}, wantErrs: []string{"decode page header"}, first: 2},
+		"undecodable first header":      {pages: [][]byte{garbage}, numValues: 3, wantErrs: []string{"decode page header"}, first: noFirst, firstErr: "decode page header"},
+		"past chunk end":                {pages: [][]byte{data(2), data(1)}, cut: 1, numValues: 3, want: []int32{2, 1}, wantErrs: []string{"extends past column chunk end"}, first: 2},
+		"first page past chunk end":     {pages: [][]byte{data(2)}, cut: 1, numValues: 2, want: []int32{2}, wantErrs: []string{"extends past column chunk end"}, first: 2, firstErr: "extends past column chunk end"},
+		"negative page size":            {pages: [][]byte{negativeSize}, numValues: 2, want: []int32{2}, wantErrs: []string{"negative compressed page size"}, first: 2, firstErr: "negative compressed page size"},
+		"bad count, then a bad header":  {pages: [][]byte{data(-4), garbage}, numValues: 2, want: []int32{-4}, wantErrs: []string{"negative page value count -4", "decode page header"}, first: -4, firstErr: "negative page value count -4"},
+		"only the first bad count":      {pages: [][]byte{data(-4), data(-5)}, numValues: 2, want: []int32{-4, -5}, wantErrs: []string{"negative page value count -4"}, notErr: "-5", first: -4, firstErr: "negative page value count -4"},
+		"dictionary page past the end":  {pages: [][]byte{dict(2)}, cut: 1, numValues: 2, want: []int32{2}, wantErrs: []string{"extends past column chunk end"}, first: noFirst, firstErr: "extends past column chunk end"},
+		"negative count past chunk end": {pages: [][]byte{data(-4)}, cut: 1, numValues: 2, want: []int32{-4}, wantErrs: []string{"negative page value count -4", "extends past column chunk end"}, first: -4, firstErr: "extends past column chunk end"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := bytes.Join(tc.pages, nil)
+			cc := &format.ColumnChunk{MetaData: &format.ColumnMetaData{NumValues: tc.numValues, TotalCompressedSize: int64(len(raw) - tc.cut)}}
+
+			pages, err := readAllPageHeaders(t.Context(), bytes.NewReader(raw), cc, nil, layout.DefaultMaxPageSize)
+			var got []int32
+			offset := int64(0)
+			for i, info := range pages {
+				require.EqualValues(t, i, info.Index)
+				require.Equal(t, offset, info.Offset)
+				offset += int64(len(tc.pages[i]))
+				got = append(got, info.NumValues)
+			}
+			require.Equal(t, tc.want, got)
+			if len(tc.wantErrs) == 0 {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, perr.ErrInvalidFile)
+			}
+			for _, want := range tc.wantErrs {
+				require.ErrorContains(t, err, want)
+			}
+			if tc.notErr != "" {
+				require.NotContains(t, err.Error(), tc.notErr)
+			}
+
+			first, err := readFirstDataPageHeader(t.Context(), bytes.NewReader(raw), cc, nil, layout.DefaultMaxPageSize)
+			if tc.firstErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, perr.ErrInvalidFile)
+				require.ErrorContains(t, err, tc.firstErr)
+			}
+			if tc.first == noFirst {
+				require.Nil(t, first)
+				return
+			}
+			require.NotNil(t, first)
+			require.Equal(t, tc.first, first.NumValues)
+		})
+	}
+
+	t.Run("read failure is not an invalid file", func(t *testing.T) {
+		good := data(2)
+		raw := append(bytes.Clone(good), data(1)...)
+		cc := &format.ColumnChunk{MetaData: &format.ColumnMetaData{NumValues: 3, TotalCompressedSize: int64(len(raw))}}
+		failure := errors.New("connection lost")
+		r := &failingReadSeeker{Reader: bytes.NewReader(raw), failFrom: int64(len(good)), err: failure}
+		pages, err := readAllPageHeaders(t.Context(), r, cc, nil, layout.DefaultMaxPageSize)
+		require.ErrorIs(t, err, failure)
+		require.NotErrorIs(t, err, perr.ErrInvalidFile)
+		require.Len(t, pages, 1)
+	})
+
+	t.Run("canceled after a header is read", func(t *testing.T) {
+		raw := data(2)
+		cc := &format.ColumnChunk{MetaData: &format.ColumnMetaData{NumValues: 2, TotalCompressedSize: int64(len(raw))}}
+		open := func() (context.Context, io.ReadSeeker) {
+			ctx, cancel := context.WithCancel(t.Context())
+			rs, err := pio.NewSectionReader(ctx, &cancelingReaderAt{bytes.NewReader(raw), cancel}, 0, int64(len(raw)))
+			require.NoError(t, err)
+			return ctx, rs
+		}
+		ctx, rs := open()
+		pages, err := readAllPageHeaders(ctx, rs, cc, nil, layout.DefaultMaxPageSize)
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotErrorIs(t, err, perr.ErrInvalidFile)
+		require.Len(t, pages, 1)
+		require.EqualValues(t, 2, pages[0].NumValues)
+
+		ctx, rs = open()
+		first, err := readFirstDataPageHeader(ctx, rs, cc, nil, layout.DefaultMaxPageSize)
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotNil(t, first)
+		require.EqualValues(t, 2, first.NumValues)
+	})
+}
+
+// cancelingReaderAt cancels a context once it has read.
+type cancelingReaderAt struct {
+	io.ReaderAt
+	cancel context.CancelFunc
+}
+
+func (r *cancelingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	defer r.cancel()
+	return r.ReaderAt.ReadAt(p, off)
+}
+
+// failingReadSeeker fails every read that starts at or after failFrom.
+type failingReadSeeker struct {
+	*bytes.Reader
+	failFrom int64
+	err      error
+}
+
+func (r *failingReadSeeker) Read(p []byte) (int, error) {
+	if r.Size()-int64(r.Len()) >= r.failFrom {
+		return 0, r.err
+	}
+	return r.Reader.Read(p)
 }
 
 type maxPosReadSeeker struct {

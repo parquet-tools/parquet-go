@@ -9,7 +9,7 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/pio"
 )
 
-// GetAllPageHeaders returns metadata for all pages in a column chunk using ctx.
+// GetAllPageHeaders returns metadata for all pages in a column chunk using ctx; an error comes with the pages that could be read.
 func (pr *ParquetReader) GetAllPageHeaders(ctx context.Context, rgIndex, colIndex int) ([]PageHeaderInfo, error) {
 	if err := pr.setContext(ctx); err != nil {
 		return nil, err
@@ -35,7 +35,7 @@ func (pr *ParquetReader) GetAllPageHeaders(ctx context.Context, rgIndex, colInde
 	return readAllPageHeaders(ctx, rs, column, decryptor, pr.resolvedMaxPageSize())
 }
 
-// GetFirstDataPageHeader returns first-page metadata in a column chunk using ctx.
+// GetFirstDataPageHeader returns first-page metadata in a column chunk using ctx; an error comes with the page if it was read.
 func (pr *ParquetReader) GetFirstDataPageHeader(ctx context.Context, rgIndex, colIndex int) (*PageHeaderInfo, error) {
 	if err := pr.setContext(ctx); err != nil {
 		return nil, err
@@ -75,16 +75,12 @@ func (pr *ParquetReader) ReadDictionaryPageValues(ctx context.Context, rgIndex, 
 	}
 
 	column := rg.Columns[colIndex]
-	if hiddenChunk(column) {
-		return nil, pr.hiddenChunkError(column)
-	}
-	if column == nil || column.MetaData == nil {
-		return nil, fmt.Errorf("column %d metadata is nil", colIndex)
-	}
-
 	decryptor, err := pr.pageInspectionDecryptor(rg, column, int16(rgIndex), int16(colIndex))
 	if err != nil {
 		return nil, err
+	}
+	if column == nil || column.MetaData == nil {
+		return nil, fmt.Errorf("column %d metadata is nil", colIndex)
 	}
 
 	hasOffset := column.MetaData.IsSetDictionaryPageOffset()
@@ -149,6 +145,9 @@ func noDictionaryPageError(colIndex int) error {
 // pageInspectionDecryptor returns a PageDecryptor for an encrypted column, nil for plaintext,
 // using rowGroupOrdinal when the row group has no ordinal.
 func (pr *ParquetReader) pageInspectionDecryptor(rg *format.RowGroup, column *format.ColumnChunk, rowGroupOrdinal, columnOrdinal int16) (*layout.PageDecryptor, error) {
+	if hiddenChunk(column) {
+		return nil, pr.hiddenChunkError(column)
+	}
 	if column == nil || column.GetCryptoMetadata() == nil {
 		return nil, nil
 	}

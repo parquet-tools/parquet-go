@@ -8,6 +8,7 @@ import (
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 // Offset-index skips trust FirstRowIndex, as other readers do: checking it means reading the skipped
@@ -117,7 +118,7 @@ func indexedChunkRange(meta *format.ColumnMetaData) (int64, int64, error) {
 	}
 	chunkSize := meta.GetTotalCompressedSize()
 	if chunkStart < 0 || chunkSize <= 0 || chunkStart > int64(^uint64(0)>>1)-chunkSize {
-		return 0, 0, fmt.Errorf("invalid column chunk range: offset=%d size=%d", chunkStart, chunkSize)
+		return 0, 0, perr.Errorf(perr.ErrInvalidFile, "invalid column chunk range: offset=%d size=%d", chunkStart, chunkSize)
 	}
 	return chunkStart, chunkStart + chunkSize, nil
 }

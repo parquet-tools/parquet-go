@@ -111,27 +111,27 @@ func (b *baseReader) DecodeStatisticsMinMax(se *format.SchemaElement, stats *for
 	return b.pr.DecodeStatisticsMinMax(se, stats)
 }
 
-// GetAllPageHeaders returns all page headers in the specified column chunk.
+// GetAllPageHeaders returns all page headers in the specified column chunk. If the chunk is broken, it returns the headers it could read, as stored, with an error matching ErrInvalidFile.
 func (b *baseReader) GetAllPageHeaders(ctx context.Context, rowGroupIndex, columnChunkIndex int32) ([]PageHeaderInfo, error) {
 	infos, err := b.pr.GetAllPageHeaders(ctx, int(rowGroupIndex), int(columnChunkIndex))
-	if err != nil {
+	if err != nil && len(infos) == 0 {
 		return nil, err
 	}
 	out := make([]PageHeaderInfo, len(infos))
 	for i, info := range infos {
 		out[i] = PageHeaderInfo(info)
 	}
-	return out, nil
+	return out, err
 }
 
-// GetFirstDataPageHeader returns the first data page header in the specified column chunk.
+// GetFirstDataPageHeader returns the first data page header in the specified column chunk. If the chunk is broken, it returns that header, as stored, with an error matching ErrInvalidFile, or nil if it could not read it.
 func (b *baseReader) GetFirstDataPageHeader(ctx context.Context, rowGroupIndex, columnChunkIndex int32) (*PageHeaderInfo, error) {
 	info, err := b.pr.GetFirstDataPageHeader(ctx, int(rowGroupIndex), int(columnChunkIndex))
-	if err != nil {
+	if info == nil {
 		return nil, err
 	}
 	out := PageHeaderInfo(*info)
-	return &out, nil
+	return &out, err
 }
 
 // ReadDictionaryPageValues reads and decodes dictionary values for the specified column chunk, returning an error if the chunk has no dictionary page.
