@@ -3,6 +3,7 @@ package layout
 import (
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"math"
 
@@ -38,10 +39,35 @@ func ReadPageModule(r io.Reader, maxPageSize int64) ([]byte, error) {
 
 // CheckPageCRC checks pageHeader's CRC over the stored bytes of the page body.
 func CheckPageCRC(pageHeader *format.PageHeader, mode common.CRCMode, stored ...[]byte) error {
-	if err := common.ValidatePageCRC(pageHeader.IsSetCrc(), pageHeader.GetCrc(), mode, stored...); err != nil {
+	return checkPageCRCSum(pageHeader, mode, func() uint32 { return common.ComputePageCRC(stored...) })
+}
+
+func checkPageCRCSum(pageHeader *format.PageHeader, mode common.CRCMode, sum func() uint32) error {
+	if err := common.ValidatePageCRCSum(pageHeader.IsSetCrc(), pageHeader.GetCrc(), mode, sum); err != nil {
 		return perr.Errorf(perr.ErrInvalidFile, "CRC validation failed: %w", err)
 	}
 	return nil
+}
+
+// skipPageBody discards an unencrypted page's stored bytes, checking their CRC. It never holds them, so no size limit applies.
+func skipPageBody(r io.Reader, pageHeader *format.PageHeader, mode common.CRCMode) error {
+	size := int64(pageHeader.GetCompressedPageSize())
+	if size < 0 {
+		return perr.Errorf(perr.ErrInvalidFile, "negative compressed page size %d", size)
+	}
+	body := io.Discard
+	var sum func() uint32 // stays nil when there is no CRC to check, and is then never called
+	if mode != common.CRCIgnore && pageHeader.IsSetCrc() {
+		hash := crc32.NewIEEE()
+		body, sum = hash, hash.Sum32
+	}
+	if _, err := io.CopyN(body, r, size); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return fmt.Errorf("read page body: %w", err)
+	}
+	return checkPageCRCSum(pageHeader, mode, sum)
 }
 
 // Validate rejects size limits other than a positive value, 0 (default) or NoSizeLimit.

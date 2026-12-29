@@ -19,7 +19,7 @@ type PageReadOptions struct {
 	Context    context.Context
 	CRCMode    common.CRCMode
 	Compressor *compress.Compressor
-	// MaxPageSize limits a page's stored size; 0 means DefaultMaxPageSize and NoSizeLimit means none.
+	// MaxPageSize limits a data or dictionary page's stored size; 0 means DefaultMaxPageSize and NoSizeLimit means none.
 	MaxPageSize int64
 	// MaxDecodedBatchBytes limits DELTA byte-array bytes per batch; 0 means the default and NoSizeLimit means none.
 	MaxDecodedBatchBytes int64
@@ -79,20 +79,15 @@ func ReadPageRawData(thriftReader *thrift.TBufferedTransport, schemaHandler *sch
 		opt = *opts
 	}
 	opt.MaxPageSize = ResolveSizeLimit(opt.MaxPageSize, DefaultMaxPageSize)
-	var err error
 
-	pageHeader, err := readPageHeader(thriftReader, opt)
+	pageHeader, err := nextPageHeader(thriftReader, opt)
 	if err != nil {
 		return nil, fmt.Errorf("read page header: %w", err)
 	}
 
-	var page *Page
-	if pageHeader.GetType() == format.PageType_DATA_PAGE || pageHeader.GetType() == format.PageType_DATA_PAGE_V2 {
-		page = NewDataPage()
-	} else if pageHeader.GetType() == format.PageType_DICTIONARY_PAGE {
+	page := NewDataPage()
+	if pageHeader.GetType() == format.PageType_DICTIONARY_PAGE {
 		page = NewDictPage()
-	} else {
-		return page, fmt.Errorf("unsupported page type: %v", pageHeader.GetType())
 	}
 
 	compressedPageSize := pageHeader.GetCompressedPageSize()
@@ -196,6 +191,25 @@ func readPageHeader(thriftReader *thrift.TBufferedTransport, opt PageReadOptions
 	return pageHeader, nil
 }
 
+// nextPageHeader returns the next data or dictionary page's header, stepping over pages of any other type.
+func nextPageHeader(thriftReader *thrift.TBufferedTransport, opt PageReadOptions) (*format.PageHeader, error) {
+	for {
+		pageHeader, err := readPageHeader(thriftReader, opt)
+		if err != nil {
+			return nil, err
+		}
+		pageType := pageHeader.GetType()
+		if pageType == format.PageType_DATA_PAGE || pageType == format.PageType_DATA_PAGE_V2 || pageType == format.PageType_DICTIONARY_PAGE {
+			return pageHeader, nil
+		}
+		// The format allows new page types and says they can be skipped. An encrypted one never gets
+		// here: the format gives it no module type, so decryptPageHeader rejects it.
+		if err := skipPageBody(thriftReader, pageHeader, opt.CRCMode); err != nil {
+			return nil, fmt.Errorf("skip page of type %d: %w", pageType, err)
+		}
+	}
+}
+
 func pageContext(opt PageReadOptions) context.Context {
 	if opt.Context == nil {
 		return context.Background()
@@ -214,7 +228,7 @@ func ReadPage(thriftReader *thrift.TBufferedTransport, schemaHandler *schema.Sch
 	}
 	opt.MaxPageSize = ResolveSizeLimit(opt.MaxPageSize, DefaultMaxPageSize)
 
-	pageHeader, err := readPageHeader(thriftReader, opt)
+	pageHeader, err := nextPageHeader(thriftReader, opt)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("read page header: %w", err)
 	}
@@ -240,27 +254,21 @@ func ReadPage(thriftReader *thrift.TBufferedTransport, schemaHandler *schema.Sch
 		return nil, 0, 0, fmt.Errorf("read page data: %w", err)
 	}
 
-	switch pageHeader.GetType() {
-	case format.PageType_DICTIONARY_PAGE:
+	if pageHeader.GetType() == format.PageType_DICTIONARY_PAGE {
 		page, err := readDictionaryPageBody(pageHeader, buf, index, schemaHandler, colMetaData)
 		if err != nil {
 			return nil, 0, 0, fmt.Errorf("read dictionary page body: %w", err)
 		}
 		return page, 0, 0, nil
-	case format.PageType_DATA_PAGE, format.PageType_DATA_PAGE_V2:
-		page, numValues, numRows, err := readDataPageBody(pageHeader, buf, values, index, schemaHandler, colMetaData, opt.MaxDecodedBatchBytes)
-		if err == nil && opt.Decryptor != nil {
-			opt.Decryptor.PageOrdinal++
-		}
-		if err != nil {
-			return page, numValues, numRows, fmt.Errorf("read data page body: %w", err)
-		}
-		return page, numValues, numRows, nil
-	case format.PageType_INDEX_PAGE:
-		return nil, 0, 0, fmt.Errorf("unsupported page type: INDEX_PAGE")
-	default:
-		return nil, 0, 0, fmt.Errorf("error page type %v", pageHeader.GetType())
 	}
+	page, numValues, numRows, err := readDataPageBody(pageHeader, buf, values, index, schemaHandler, colMetaData, opt.MaxDecodedBatchBytes)
+	if err != nil {
+		return page, numValues, numRows, fmt.Errorf("read data page body: %w", err)
+	}
+	if opt.Decryptor != nil {
+		opt.Decryptor.PageOrdinal++
+	}
+	return page, numValues, numRows, nil
 }
 
 // columnElement returns the leaf schema element at index.
