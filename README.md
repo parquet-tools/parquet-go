@@ -372,7 +372,7 @@ Readers check footer tree completeness even when a struct, JSON schema, or schem
 - `Schema()` on a reader or writer returns an independent copy of its `SchemaHandler`, so reuse it for several lookups. `Lookup(path)` turns a `ColumnPath` into an element's index, `Path(index)` turns it back, and `Children(index)` lists a group's children.
 - `Columns()` lists each leaf column's path and `Leaves()` its index, both in schema order. `MaxDefinitionLevel(index)` and `MaxRepetitionLevel(index)` describe the column or group at an index.
 - Column errors use external Parquet names joined by dots, quoting empty names and names containing whitespace, dots, double quotes, or backslashes. Non-printable characters and invalid UTF-8 bytes appear as Go string escapes inside quotes. For example, `customer.id` identifies the field `id` inside `customer`, while `"customer.id"` identifies a single field with a literal dot in its name.
-- `UNKNOWN` columns represent always-null columns per the Parquet spec. The Go field must be `*int32` with `repetitiontype=OPTIONAL`. The writer rejects any non-nil value with an error. For a well-formed file every read returns `nil`; a malformed file that stores a non-null INT32 value in an UNKNOWN column will have that value returned as-is.
+- `UNKNOWN` columns represent always-null columns per the Parquet spec. The Go field must be `*int32` with `repetitiontype=OPTIONAL`. The writer rejects any non-nil value with an error. For a well-formed file every read returns `nil`. If a file stores a value in an `UNKNOWN` column of any physical type, reads return it as stored together with a `*parquet.UnknownValueError`; see [Readers and Writers](#readers-and-writers). parquet-java does this with every non-null `INTERVAL` value, since it marks `INTERVAL` columns as `UNKNOWN`.
 
 ## Type System
 
@@ -1074,6 +1074,21 @@ if err != nil {
     return err // such as: page at offset 19 has 21 values, column chunk has 1 of 1 left
 }
 ```
+
+Reading an `UNKNOWN` column that holds a value works the same way. `Read` and `ReadColumn` return what they read, with the value as stored, together with a `*parquet.UnknownValueError` that lists every such column. It matches `parquet.ErrInvalidFile`, so a caller that stops at any error never uses the value. The next call continues after it, so a tool that shows broken files, or a program that wants nulls in those columns, can go on. Check for `ErrResetRequired` first, as after any failed read: an error from the caller's own `io.ReaderAt` keeps its type, and could be an `UnknownValueError` too.
+
+```go
+n, err := r.Read(ctx, rows)
+var unknown *parquet.UnknownValueError
+if !errors.Is(err, parquet.ErrResetRequired) && errors.As(err, &unknown) {
+    log.Print(err) // such as: column a.b: values stored in an UNKNOWN column, which allows only nulls
+    err = nil      // rows[:n] holds every row read, and unknown.Columns names the columns to distrust
+}
+```
+
+If those were the last rows, the end shows only on the next call: `Read` returns `0` with `io.EOF`, and `ReadColumn` returns no values and a nil error, as it always does at the end of a column.
+
+`Rows` yields that error before the rows of its batch, then stops. The rows stay buffered, so ranging over `Rows` again yields them.
 
 The columns of a valid file all hold the same number of rows. If `Read` finds columns that do not, it returns an error matching both `ErrInvalidFile` and `ErrResetRequired`, rather than rows with values missing or taken from different rows.
 

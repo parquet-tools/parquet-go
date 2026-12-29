@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 	"github.com/parquet-tools/parquet-go/internal/types"
@@ -16,15 +18,26 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/marshal"
 )
 
-// Read reads rows using ctx; a batch that fails to unmarshal is still consumed and dst is left unchanged. See [ErrResetRequired] for cursor recovery.
+// forbidsAny reports whether the file allows only nulls in the column but values holds anything else.
+func (cbt *ColumnBufferType) forbidsAny(values []any) bool {
+	return cbt.onlyNulls && slices.ContainsFunc(values, func(v any) bool { return v != nil })
+}
+
+// Read reads rows using ctx; a batch that fails to unmarshal is still consumed and dst is left unchanged, but a [perr.UnknownValueError] comes with the rows. See [ErrResetRequired] for cursor recovery.
 func (pr *ParquetReader) Read(ctx context.Context, dstInterface any) error {
+	_, err := pr.ReadRows(ctx, dstInterface)
+	return err
+}
+
+// ReadRows reads as [ParquetReader.Read] does and also reports whether dst holds the rows, which err cannot tell, as it may wrap any error of the source.
+func (pr *ParquetReader) ReadRows(ctx context.Context, dstInterface any) (delivered bool, err error) {
 	if err := pr.setRowCursorContext(ctx); err != nil {
-		return err
+		return false, err
 	}
 	return pr.read(dstInterface)
 }
 
-// ReadByNumber reads up to maxReadNumber objects using ctx. See [ErrResetRequired] for cursor recovery.
+// ReadByNumber reads up to maxReadNumber objects using ctx, which a [perr.UnknownValueError] comes with. See [ErrResetRequired] for cursor recovery.
 func (pr *ParquetReader) ReadByNumber(ctx context.Context, maxReadNumber int) ([]any, error) {
 	if err := pr.setRowCursorContext(ctx); err != nil {
 		return nil, err
@@ -44,7 +57,8 @@ func (pr *ParquetReader) ReadByNumber(ctx context.Context, maxReadNumber int) ([
 	res := reflect.New(vs.Type())
 	res.Elem().Set(vs)
 
-	if err = pr.Read(ctx, res.Interface()); err != nil {
+	delivered, err := pr.ReadRows(ctx, res.Interface())
+	if !delivered {
 		return nil, fmt.Errorf("read by number: %w", err)
 	}
 
@@ -53,32 +67,32 @@ func (pr *ParquetReader) ReadByNumber(ctx context.Context, maxReadNumber int) ([
 	for i := range ln {
 		ret[i] = res.Elem().Index(i).Interface()
 	}
-	return ret, nil
+	return ret, err
 }
 
-func (pr *ParquetReader) read(dstInterface any) error {
+func (pr *ParquetReader) read(dstInterface any) (delivered bool, err error) {
 	ptr := reflect.ValueOf(dstInterface)
 	if ptr.Kind() != reflect.Pointer || ptr.Elem().Kind() != reflect.Slice {
-		return fmt.Errorf("read destination must be a non-nil pointer to a slice, got %T", dstInterface)
+		return false, fmt.Errorf("read destination must be a non-nil pointer to a slice, got %T", dstInterface)
 	}
 	dst := ptr.Elem()
 	num := dst.Len()
 	if num <= 0 {
-		return nil
+		return true, nil
 	}
 	leaves := schema.Leaves(pr.SchemaHandler)
 	if len(leaves) == 0 {
 		pr.readNoColumnRows(dst)
-		return nil
+		return true, nil
 	}
 	tables := make([]*layout.Table, len(leaves))
-	num, err := pr.fetchColumnData(num, tables)
+	num, err = pr.fetchColumnData(num, tables)
 	if err != nil {
-		return fmt.Errorf("fetch column data: %w", err)
+		return false, fmt.Errorf("fetch column data: %w", err)
 	}
 	if num == 0 {
 		dst.SetLen(0)
-		return nil
+		return true, nil
 	}
 	// Every column fetched the batch, so consuming it on an unmarshal error keeps them aligned, as in v3.13.2.
 	if pr.enforceUTF8 {
@@ -93,11 +107,23 @@ func (pr *ParquetReader) read(dstInterface any) error {
 				se = elements[len(elements)-1]
 			}
 			if err := types.ValidateTextValues(se, table.Values); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return pr.unmarshalToResult(num, tables, dstInterface)
+	if err := pr.unmarshalToResult(num, tables, dstInterface); err != nil {
+		return false, err
+	}
+	var unknown []columnpath.Path
+	for leaf, table := range tables {
+		if table != nil && pr.ColumnBuffers[leaf].forbidsAny(table.Values) {
+			unknown = append(unknown, schema.ColumnPath(pr.SchemaHandler, pr.ColumnBuffers[leaf].index))
+		}
+	}
+	if len(unknown) > 0 {
+		return true, &perr.UnknownValueError{Columns: unknown}
+	}
+	return true, nil
 }
 
 // readNoColumnRows fills dst with empty rows, since a schema without columns

@@ -113,6 +113,7 @@ func resolveReaderType[T any](opts []ReaderOption) (*readerConfig, any, bool, bo
 
 // Read reads up to len(dst) rows into dst and returns the number of rows read.
 // When fewer than len(dst) rows remain, Read returns (n, io.EOF).
+// An [UnknownValueError] comes with the n rows read, in place of io.EOF if they are the last; the next call then returns (0, io.EOF).
 func (r *Reader[T]) Read(ctx context.Context, dst []T) (int64, error) {
 	if err := r.checkOpen(ctx); err != nil {
 		return 0, err
@@ -149,19 +150,17 @@ func (r *Reader[T]) Read(ctx context.Context, dst []T) (int64, error) {
 func (r *Reader[T]) readRaw(ctx context.Context, dst []T) (int, error) {
 	if r.isAny {
 		rows, err := r.pr.ReadByNumber(ctx, len(dst))
-		if err != nil {
-			return 0, err
-		}
 		for i, row := range rows {
 			dst[i] = any(row).(T)
 		}
-		return len(rows), nil
+		return len(rows), err
 	}
 	if r.isPtr {
 		sliceVal := reflect.MakeSlice(reflect.SliceOf(r.elemType), len(dst), len(dst))
 		ptrVal := reflect.New(sliceVal.Type())
 		ptrVal.Elem().Set(sliceVal)
-		if err := r.pr.Read(ctx, ptrVal.Interface()); err != nil {
+		delivered, err := r.pr.ReadRows(ctx, ptrVal.Interface())
+		if !delivered {
 			return 0, err
 		}
 		got := ptrVal.Elem()
@@ -170,17 +169,18 @@ func (r *Reader[T]) readRaw(ctx context.Context, dst []T) (int, error) {
 			elem.Elem().Set(got.Index(i))
 			dst[i] = elem.Interface().(T)
 		}
-		return got.Len(), nil
+		return got.Len(), err
 	}
 
 	slice := dst
-	if err := r.pr.Read(ctx, &slice); err != nil {
+	delivered, err := r.pr.ReadRows(ctx, &slice)
+	if !delivered {
 		return 0, err
 	}
-	return len(slice), nil
+	return len(slice), err
 }
 
-// Rows yields rows one at a time from bounded batches; breaking out, cancelling ctx, or closing the reader stops it, and fetched rows stay buffered for the next read.
+// Rows yields rows one at a time from bounded batches; breaking out, cancelling ctx, closing the reader, or an error stops it, and fetched rows stay buffered for the next read.
 func (r *Reader[T]) Rows(ctx context.Context) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		var zero T

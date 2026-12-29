@@ -4,6 +4,9 @@ package perr
 import (
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/parquet-tools/parquet-go/internal/columnpath"
 )
 
 var (
@@ -47,6 +50,28 @@ func (e *RowError) Error() string {
 
 func (e *RowError) Unwrap() error {
 	return e.Err
+}
+
+// UnknownValueError reports columns the file marks UNKNOWN, which allows only nulls, but that hold values.
+// The call that returns it also returns everything it read, with those values as stored. It matches [ErrInvalidFile].
+type UnknownValueError struct {
+	// Columns are the paths of all such columns read, as the reader's schema names them.
+	Columns []columnpath.Path
+}
+
+func (e *UnknownValueError) Error() string {
+	names := make([]string, len(e.Columns))
+	for i, column := range e.Columns {
+		names[i] = column.String()
+	}
+	if len(names) > 1 {
+		return fmt.Sprintf("columns %s: values stored in UNKNOWN columns, which allow only nulls", strings.Join(names, ", "))
+	}
+	return fmt.Sprintf("column %s: values stored in an UNKNOWN column, which allows only nulls", strings.Join(names, ", "))
+}
+
+func (e *UnknownValueError) Unwrap() error {
+	return ErrInvalidFile
 }
 
 type taggedError struct {

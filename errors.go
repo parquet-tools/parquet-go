@@ -33,3 +33,7 @@ var (
 
 // RowError reports a rejected row and its zero-based position among accepted rows.
 type RowError = perr.RowError
+
+// UnknownValueError reports columns the file marks UNKNOWN, which allows only nulls, but that hold values.
+// Unlike other read errors, it comes with everything read, including those values as stored, and the next read continues after it.
+type UnknownValueError = perr.UnknownValueError

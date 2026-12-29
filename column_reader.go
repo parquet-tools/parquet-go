@@ -40,7 +40,7 @@ func OpenColumnFile(ctx context.Context, path string, opts ...ReaderOption) (*Co
 	return &ColumnReader{baseReader: baseReader{pr: pr}}, nil
 }
 
-// ReadColumn reads up to num rows of the leaf column at index in Schema(), giving every value of those rows with its repetition and definition levels.
+// ReadColumn reads up to num rows of the leaf column at index in Schema(), giving every value of those rows with its repetition and definition levels. An [UnknownValueError] comes with the values read.
 func (cr *ColumnReader) ReadColumn(ctx context.Context, index int32, num int64) (values []any, rls, dls []int32, err error) {
 	if err := cr.checkOpen(ctx); err != nil {
 		return nil, nil, nil, err

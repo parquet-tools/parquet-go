@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/parquet-tools/parquet-go/internal/columnpath"
 	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 	"github.com/parquet-tools/parquet-go/internal/writer"
 )
@@ -698,6 +700,46 @@ func TestVisitColumnsRunsInlineWhenOneColumnRunsAtATime(t *testing.T) {
 			require.Equal(t, int32(2), visited.Load())
 		})
 	})
+}
+
+func TestReadColumnUnknownLogicalTypeStoredValue(t *testing.T) {
+	data := unknownValuesFile(t)
+	for _, tc := range []struct {
+		name     string
+		leaf     int64
+		values   []any
+		rls, dls []int32
+	}{
+		{"null", 1, []any{nil, int32(42)}, []int32{0, 0}, []int32{0, 1}},
+		{"interval", 2, []any{nil, []byte("abcdefghijkl")}, []int32{0, 0}, []int32{0, 1}},
+		{"list.list.element", 3, []any{nil, nil, int32(7)}, []int32{0, 0, 1}, []int32{1, 1, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			pr, err := NewParquetColumnReader(ctx, bytes.NewReader(data), int64(len(data)))
+			require.NoError(t, err)
+			defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
+			leaf := leafAt(pr.SchemaHandler, tc.leaf)
+
+			values, rls, dls, err := pr.ReadColumn(ctx, leaf, 2)
+			require.EqualError(t, err, "column "+tc.name+": values stored in an UNKNOWN column, which allows only nulls")
+			var unknown *perr.UnknownValueError
+			require.ErrorAs(t, err, &unknown)
+			require.Equal(t, []columnpath.Path{strings.Split(tc.name, ".")}, unknown.Columns)
+			require.ErrorIs(t, err, perr.ErrInvalidFile)
+			require.NotErrorIs(t, err, ErrResetRequired)
+			require.Equal(t, tc.values, values)
+			require.Equal(t, tc.rls, rls)
+			require.Equal(t, tc.dls, dls)
+
+			values, _, _, err = pr.ReadColumn(ctx, leaf, 2)
+			require.NoError(t, err)
+			require.Equal(t, []any{nil, nil}, values)
+			values, _, _, err = pr.ReadColumn(ctx, leaf, 2)
+			require.NoError(t, err)
+			require.Empty(t, values)
+		})
+	}
 }
 
 func TestReadColumnResultsDoNotAliasLaterRows(t *testing.T) {

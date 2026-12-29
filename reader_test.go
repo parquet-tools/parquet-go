@@ -3,12 +3,15 @@ package parquet_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
+	"github.com/apache/thrift/lib/go/thrift"
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet-go"
@@ -269,9 +272,13 @@ type failingReaderAt struct {
 	r    io.ReaderAt
 	size int64
 	fail *bool
+	err  error // io.ErrUnexpectedEOF if nil
 }
 
 func (f *failingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if *f.fail && f.err != nil {
+		return 0, f.err
+	}
 	if *f.fail {
 		return 0, io.ErrUnexpectedEOF
 	}
@@ -439,6 +446,151 @@ func TestReaderRowsChecksContextPerRow(t *testing.T) {
 			require.Equal(t, []int64{1, 2}, []int64{got[0].ID, got[1].ID})
 		})
 	}
+}
+
+type unknownValueRow struct {
+	ID   int32  `parquet:"name=id, type=INT32"`
+	Null *int32 `parquet:"name=null, type=INT32"`
+}
+
+// writeUnknownValue writes IDs 1 to 4 and an UNKNOWN column that holds a value in row 2.
+func writeUnknownValue(t *testing.T) []byte {
+	t.Helper()
+	ctx := t.Context()
+	var buf bytes.Buffer
+	w, err := parquet.NewWriter[unknownValueRow](ctx, &buf)
+	require.NoError(t, err)
+	value := int32(42)
+	for id := range int32(4) {
+		row := unknownValueRow{ID: id + 1}
+		if row.ID == 2 {
+			row.Null = &value
+		}
+		require.NoError(t, w.Write(ctx, row))
+	}
+	require.NoError(t, w.Close())
+
+	// The writer refuses such a value, so mark the column in the finished footer.
+	r, err := parquet.NewColumnReader(ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, r.Close()) }()
+	size, err := r.GetFooterSize(ctx)
+	require.NoError(t, err)
+	r.Footer().Schema[2].LogicalType = &format.LogicalType{UNKNOWN: format.NewNullType()}
+	footer := thrift.NewTMemoryBuffer()
+	require.NoError(t, r.Footer().Write(ctx, thrift.NewTCompactProtocolConf(footer, nil)))
+	data := append(buf.Bytes()[:buf.Len()-8-int(size)], footer.Bytes()...)
+	data = binary.LittleEndian.AppendUint32(data, uint32(footer.Len()))
+	return append(data, "PAR1"...)
+}
+
+func testReaderUnknownValue[T any](t *testing.T, toRow func(T) unknownValueRow) {
+	data := writeUnknownValue(t)
+	value := int32(42)
+	want := []unknownValueRow{{ID: 1}, {2, &value}, {ID: 3}, {ID: 4}}
+	open := func(t *testing.T) *parquet.Reader[T] {
+		r, err := parquet.NewReader[T](t.Context(), bytes.NewReader(data), int64(len(data)), parquet.WithBatchSize(3))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, r.Close()) })
+		return r
+	}
+	toRows := func(rows []T) []unknownValueRow {
+		var got []unknownValueRow
+		for _, row := range rows {
+			got = append(got, toRow(row))
+		}
+		return got
+	}
+
+	for name, batch := range map[string]int{"batches": 3, "past-end": 5} {
+		t.Run(name, func(t *testing.T) {
+			r := open(t)
+			dst := make([]T, batch)
+			n, err := r.Read(t.Context(), dst)
+			require.ErrorIs(t, err, parquet.ErrInvalidFile)
+			require.NotErrorIs(t, err, parquet.ErrResetRequired)
+			require.EqualError(t, err, "column null: values stored in an UNKNOWN column, which allows only nulls")
+			var unknown *parquet.UnknownValueError
+			require.ErrorAs(t, err, &unknown)
+			require.Equal(t, []parquet.ColumnPath{{"null"}}, unknown.Columns)
+			require.Equal(t, want[:min(batch, 4)], toRows(dst[:n]))
+
+			rest, err := r.Read(t.Context(), dst)
+			require.ErrorIs(t, err, io.EOF)
+			require.Equal(t, want[n:], append([]unknownValueRow{}, toRows(dst[:rest])...))
+		})
+	}
+
+	t.Run("rows", func(t *testing.T) {
+		r := open(t)
+		for _, err := range r.Rows(t.Context()) {
+			var unknown *parquet.UnknownValueError
+			require.ErrorAs(t, err, &unknown)
+		}
+		// The error comes before the rows, which stay buffered for a caller that goes on.
+		var got []T
+		for row, err := range r.Rows(t.Context()) {
+			require.NoError(t, err)
+			got = append(got, row)
+		}
+		require.Equal(t, want, toRows(got))
+	})
+}
+
+// testReaderUnknownValueFromSource checks that an UnknownValueError from the source is a failed read, not one with rows.
+func testReaderUnknownValueFromSource[T any](t *testing.T) {
+	data := writeUnknownValue(t)
+	fail := false
+	source := &failingReaderAt{
+		r: bytes.NewReader(data), size: int64(len(data)), fail: &fail,
+		err: &parquet.UnknownValueError{Columns: []parquet.ColumnPath{{"elsewhere"}}},
+	}
+	r, err := parquet.NewReader[T](t.Context(), source, int64(len(data)), uncachedReads...)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, r.Close()) }()
+	fail = true
+
+	n, err := r.Read(t.Context(), make([]T, 3))
+	require.ErrorIs(t, err, parquet.ErrResetRequired)
+	require.Zero(t, n)
+	for _, err := range r.Rows(t.Context()) {
+		require.ErrorIs(t, err, parquet.ErrResetRequired)
+	}
+}
+
+func TestReaderUnknownValueFromSource(t *testing.T) {
+	t.Run("struct", testReaderUnknownValueFromSource[unknownValueRow])
+	t.Run("pointer", testReaderUnknownValueFromSource[*unknownValueRow])
+	t.Run("any", testReaderUnknownValueFromSource[any])
+	t.Run("column", func(t *testing.T) {
+		data := writeUnknownValue(t)
+		fail := false
+		source := &failingReaderAt{r: bytes.NewReader(data), size: int64(len(data)), fail: &fail, err: &parquet.UnknownValueError{}}
+		cr, err := parquet.NewColumnReader(t.Context(), source, int64(len(data)), uncachedReads...)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, cr.Close()) }()
+		fail = true
+		for _, leaf := range cr.Schema().Leaves() {
+			values, _, _, err := cr.ReadColumn(t.Context(), leaf, 3)
+			require.ErrorIs(t, err, parquet.ErrResetRequired)
+			require.Empty(t, values)
+		}
+	})
+}
+
+func TestReaderUnknownValue(t *testing.T) {
+	t.Run("struct", func(t *testing.T) {
+		testReaderUnknownValue(t, func(row unknownValueRow) unknownValueRow { return row })
+	})
+	t.Run("pointer", func(t *testing.T) {
+		testReaderUnknownValue(t, func(row *unknownValueRow) unknownValueRow { return *row })
+	})
+	t.Run("any", func(t *testing.T) {
+		testReaderUnknownValue(t, func(row any) unknownValueRow {
+			v := reflect.ValueOf(row)
+			return unknownValueRow{ID: v.FieldByName("Id").Interface().(int32), Null: v.FieldByName("Null").Interface().(*int32)}
+		})
+	})
 }
 
 func TestReaderAfterClose(t *testing.T) {
