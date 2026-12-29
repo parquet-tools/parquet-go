@@ -906,6 +906,19 @@ func TestHiddenChunkError(t *testing.T) {
 			if tt.want != ErrColumnKeyRequired {
 				require.NotErrorIs(t, err, ErrColumnKeyRequired)
 			}
+			if tt.pr == nil {
+				return
+			}
+			// Page inspection reports the same cause rather than an invalid file.
+			tt.pr.Footer = &format.FileMetaData{RowGroups: []*format.RowGroup{{Columns: []*format.ColumnChunk{chunk}}}}
+			_, allErr := tt.pr.GetAllPageHeaders(t.Context(), 0, 0)
+			_, firstErr := tt.pr.GetFirstDataPageHeader(t.Context(), 0, 0)
+			_, dictErr := tt.pr.ReadDictionaryPageValues(t.Context(), 0, 0)
+			for _, err := range []error{allErr, firstErr, dictErr} {
+				require.ErrorIs(t, err, tt.want)
+				require.ErrorContains(t, err, tt.msg)
+				require.NotErrorIs(t, err, perr.ErrInvalidFile)
+			}
 		})
 	}
 }

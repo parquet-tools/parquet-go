@@ -1055,6 +1055,18 @@ func writeIDBatches(ctx context.Context, dst io.Writer, batches []idBatch) error
 
 When a read or skip encounters missing page data, it returns an error matching `io.ErrUnexpectedEOF`. The `Rows` iterator yields that error. For compatibility, the reader accepts a page-less chunk with a positive value count when the footer declares both compressed and uncompressed sizes as zero. It supplies one null per row in that row group. A file that incorrectly sets both sizes to zero is indistinguishable from this supported case.
 
+`GetAllPageHeaders` and `GetFirstDataPageHeader` help find what is wrong with a broken column chunk. They return the page headers they could read, as stored in the file, together with the error, so a tool can show both. The error matches `parquet.ErrInvalidFile` when the file is at fault:
+
+```go
+headers, err := r.GetAllPageHeaders(ctx, rowGroup, column)
+for _, header := range headers {
+    fmt.Println(header.Offset, header.PageType, header.NumValues)
+}
+if err != nil {
+    return err // such as: page at offset 19 has 21 values, column chunk has 1 of 1 left
+}
+```
+
 The columns of a valid file all hold the same number of rows. If `Read` finds columns that do not, it returns an error matching both `ErrInvalidFile` and `ErrResetRequired`, rather than rows with values missing or taken from different rows.
 
 A closed reader rejects reads, skips, `Reset`, and `SetSchemaFromJSON` with a `reader closed` error, and a `Reader` drops the rows it had buffered. Metadata, index, Bloom filter, and page inspection methods keep working through the caller's file handle, and closing a closed reader returns nil.

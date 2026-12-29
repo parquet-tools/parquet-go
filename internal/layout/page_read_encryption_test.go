@@ -6,6 +6,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"strings"
 	"testing"
@@ -364,6 +365,35 @@ func TestDecryptPageHeaderBindsModuleType(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tt.header.Type, got.Type)
 			require.True(t, decryptor.PastDictionary)
+		})
+	}
+}
+
+func TestDecryptPageHeaderInvalid(t *testing.T) {
+	t.Parallel()
+
+	key := []byte("0123456789abcdef")
+	prefix, unique := []byte("prefix"), []byte("file-unique")
+	index := serializePageHeader(t, &format.PageHeader{Type: format.PageType_INDEX_PAGE, IndexPageHeader: format.NewIndexPageHeader()})
+	for name, tt := range map[string]struct {
+		plain   []byte
+		key     []byte
+		want    error
+		wantErr string
+	}{
+		"malformed header":      {bytes.Repeat([]byte{0xFF}, 16), key, perr.ErrInvalidFile, "decode decrypted page header"},
+		"unsupported page type": {index, key, perr.ErrInvalidFile, "unsupported encrypted page type: INDEX_PAGE"},
+		"wrong key":             {index, []byte("fedcba9876543210"), perr.ErrDecryption, "decrypt page header"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			module := encryptPageGCMModule(t, tt.key, encryption.AAD(prefix, unique, encryption.ModuleDataPageHeader, 0, 0, 0), tt.plain)
+			_, err := DecryptPageHeader(context.Background(), module[4:], &PageDecryptor{
+				Algorithm: PageEncryptionAESGCM, Key: key, AADPrefix: prefix, AADFileUnique: unique,
+			})
+			require.ErrorIs(t, err, tt.want)
+			require.ErrorContains(t, err, tt.wantErr)
+			require.Equal(t, tt.want == perr.ErrInvalidFile, errors.Is(err, perr.ErrInvalidFile))
 		})
 	}
 }

@@ -135,6 +135,49 @@ func TestBaseReader(t *testing.T) {
 	}
 }
 
+func TestPageHeadersWithError(t *testing.T) {
+	ctx := t.Context()
+	type row struct {
+		Name string `parquet:"name=name, type=BYTE_ARRAY, logicaltype=STRING, encoding=RLE_DICTIONARY"`
+	}
+	var buf bytes.Buffer
+	w, err := parquet.NewWriter[row](ctx, &buf)
+	require.NoError(t, err)
+	for range 5 {
+		require.NoError(t, w.Write(ctx, row{Name: "a"}))
+	}
+	require.NoError(t, w.Close())
+	r, err := parquet.NewColumnReader(ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, r.Close()) }()
+
+	want, err := r.GetAllPageHeaders(ctx, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, want, 2)
+
+	r.Footer().RowGroups[0].Columns[0].MetaData.NumValues = 1
+	headers, err := r.GetAllPageHeaders(ctx, 0, 0)
+	require.ErrorIs(t, err, parquet.ErrInvalidFile)
+	require.Equal(t, want, headers)
+	first, err := r.GetFirstDataPageHeader(ctx, 0, 0)
+	require.ErrorIs(t, err, parquet.ErrInvalidFile)
+	require.NotNil(t, first)
+	require.Equal(t, want[1], *first)
+
+	// With the first page's header unreadable, there is nothing to return with the error.
+	copy(buf.Bytes()[want[0].Offset:], bytes.Repeat([]byte{0xFF}, 8))
+	broken, err := parquet.NewColumnReader(ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, broken.Close()) }()
+	headers, err = broken.GetAllPageHeaders(ctx, 0, 0)
+	require.ErrorIs(t, err, parquet.ErrInvalidFile)
+	require.ErrorContains(t, err, "decode page header")
+	require.Empty(t, headers)
+	first, err = broken.GetFirstDataPageHeader(ctx, 0, 0)
+	require.ErrorIs(t, err, parquet.ErrInvalidFile)
+	require.Nil(t, first)
+}
+
 func TestFileCryptoMetaData(t *testing.T) {
 	ctx := t.Context()
 	key := []byte("0123456789abcdef")

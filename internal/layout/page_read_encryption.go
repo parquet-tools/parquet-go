@@ -56,12 +56,12 @@ func decryptPageHeader(ctx context.Context, module []byte, decryptor *PageDecryp
 		}
 		pageHeader, err := readPageHeaderFromBytes(ctx, plain)
 		if err != nil {
-			return nil, fmt.Errorf("decode decrypted page header: %w", err)
+			return nil, perr.Errorf(perr.ErrInvalidFile, "decode decrypted page header: %w", err)
 		}
 		pageType := pageHeader.GetType()
 		isData := pageType == format.PageType_DATA_PAGE || pageType == format.PageType_DATA_PAGE_V2
 		if !isData && pageType != format.PageType_DICTIONARY_PAGE {
-			return nil, fmt.Errorf("unsupported encrypted page type: %v", pageType)
+			return nil, perr.Errorf(perr.ErrInvalidFile, "unsupported encrypted page type: %v", pageType)
 		}
 		if isData != (moduleType == encryption.ModuleDataPageHeader) {
 			return nil, perr.Errorf(perr.ErrDecryption, "encrypted %v header was sealed as another module type", pageType)
