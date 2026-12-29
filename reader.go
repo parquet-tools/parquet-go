@@ -17,10 +17,10 @@ var _ io.Closer = (*Reader[any])(nil)
 type CRCMode = ireader.CRCMode
 
 const (
+	// CRCAuto, the default, validates CRC when present in the page header.
+	CRCAuto CRCMode = ireader.CRCAuto
 	// CRCIgnore skips all CRC validation.
 	CRCIgnore CRCMode = ireader.CRCIgnore
-	// CRCAuto validates CRC when present in the page header.
-	CRCAuto CRCMode = ireader.CRCAuto
 	// CRCStrict requires a valid CRC on every page.
 	CRCStrict CRCMode = ireader.CRCStrict
 )

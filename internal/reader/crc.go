@@ -1,13 +1,12 @@
 package reader
 
+import "github.com/parquet-tools/parquet-go/internal/common"
+
 // CRCMode controls CRC validation behavior when reading pages.
-type CRCMode int32
+type CRCMode = common.CRCMode
 
 const (
-	// CRCIgnore skips all CRC validation (default, backward compatible).
-	CRCIgnore CRCMode = iota
-	// CRCAuto validates CRC when present in page header, passes when absent.
-	CRCAuto
-	// CRCStrict requires CRC on every page and validates it.
-	CRCStrict
+	CRCAuto   = common.CRCAuto
+	CRCIgnore = common.CRCIgnore
+	CRCStrict = common.CRCStrict
 )

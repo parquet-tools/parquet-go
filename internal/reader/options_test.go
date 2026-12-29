@@ -23,6 +23,7 @@ func TestApplyReaderDefaults_Defaults(t *testing.T) {
 	pr := &ParquetReader{}
 	require.NoError(t, applyReaderDefaults(pr, nil))
 	require.Equal(t, int64(4), pr.np)
+	require.Equal(t, CRCAuto, pr.crcMode)
 	require.False(t, pr.caseInsensitive)
 }
 

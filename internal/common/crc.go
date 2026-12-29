@@ -6,13 +6,13 @@ import (
 )
 
 // CRCMode controls CRC validation behavior when reading pages.
-type CRCMode int
+type CRCMode int32
 
 const (
-	// CRCIgnore skips all CRC validation (default, backward compatible).
-	CRCIgnore CRCMode = iota
-	// CRCAuto validates CRC when present in page header, passes when absent.
-	CRCAuto
+	// CRCAuto, the default, validates CRC when present in page header, passes when absent.
+	CRCAuto CRCMode = iota
+	// CRCIgnore skips all CRC validation.
+	CRCIgnore
 	// CRCStrict requires CRC on every page and validates it.
 	CRCStrict
 )

@@ -47,7 +47,7 @@ func WithCaseInsensitive(enabled bool) ReaderOption {
 	return readerOptionFunc(func(pr *ParquetReader) { pr.caseInsensitive = enabled })
 }
 
-// WithCRCMode sets the CRC validation mode when reading pages.
+// WithCRCMode sets the CRC validation mode when reading pages. Default is CRCAuto.
 func WithCRCMode(mode CRCMode) ReaderOption {
 	return readerOptionFunc(func(pr *ParquetReader) { pr.crcMode = mode })
 }

@@ -1139,7 +1139,7 @@ The Parquet format defines an optional CRC32 field in `PageHeader`. The checksum
 
 Reader validation is controlled with `parquet.WithCRCMode`.
 
-| Scenario | Strict | Auto | Ignore (default) |
+| Scenario | Strict | Auto (default) | Ignore |
 | --- | --- | --- | --- |
 | CRC absent in header | Fail | Pass | Pass |
 | CRC present and valid | Pass | Pass | Pass |
@@ -1147,8 +1147,8 @@ Reader validation is controlled with `parquet.WithCRCMode`.
 
 Mode behavior:
 
-- `parquet.CRCIgnore` skips validation and preserves backward-compatible behavior.
-- `parquet.CRCAuto` validates CRC when present and passes when absent.
+- `parquet.CRCIgnore` skips validation, so a damaged page may be read without an error.
+- `parquet.CRCAuto` validates CRC when present and passes when absent. A mismatch fails the read with a `page CRC mismatch` error.
 - `parquet.CRCStrict` requires CRC on every page and validates it.
 
 Writer CRC computation is controlled with `parquet.WithWriteCRC`.
@@ -1159,7 +1159,7 @@ pw, err := parquet.NewWriter[Student](ctx, fw, parquet.WithWriteCRC(true))
 
 CRC is computed for data pages, dictionary pages, and dictionary-encoded data pages.
 
-Encrypted pages written with `WithWriteCRC` by hangxie/parquet-go, or by this library up to v0.0.2, carry checksums of the unencrypted data. `CRCAuto` and `CRCStrict` reject them, so read those files with `CRCIgnore`.
+Encrypted pages written with `WithWriteCRC` by hangxie/parquet-go, or by this library up to v0.0.2, carry checksums of the unencrypted data. `CRCAuto` and `CRCStrict` reject them, so read those files with `parquet.WithCRCMode(parquet.CRCIgnore)`.
 
 ### Bloom Filters
 
