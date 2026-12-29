@@ -17,13 +17,13 @@ func (pw *ParquetWriter) tableCompressionCodec(table *layout.Table) format.Compr
 	return pw.compressionType
 }
 
-func (pw *ParquetWriter) tableToPlainPages(table *layout.Table, compressionType format.CompressionCodec, compressor *compress.Compressor) ([]*layout.Page, error) {
+func (pw *ParquetWriter) tableToPlainPages(leaf int, table *layout.Table, compressionType format.CompressionCodec, compressor *compress.Compressor) ([]*layout.Page, error) {
 	pages, _, err := layout.TableToDataPagesWithOption(table, layout.PageWriteOption{
 		Context:         pw.context(),
 		PageSize:        int32(pw.pageSize),
 		CompressType:    compressionType,
 		DataPageVersion: pw.dataPageVersion,
-		WriteCRC:        pw.writeCRC,
+		WriteCRC:        pw.writePlainCRC(leaf),
 		Compressor:      compressor,
 	})
 	if err != nil {
@@ -38,7 +38,7 @@ func (pw *ParquetWriter) convertTableToPages(leaf int, table *layout.Table) ([]*
 	if usesDictionaryEncoding(table) {
 		return pw.tableToDictPages(leaf, table, compressionType, compressor)
 	}
-	return pw.tableToPlainPages(table, compressionType, compressor)
+	return pw.tableToPlainPages(leaf, table, compressionType, compressor)
 }
 
 // mergePages adds each leaf's new pages to the row group's.

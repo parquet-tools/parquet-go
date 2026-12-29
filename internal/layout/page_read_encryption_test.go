@@ -6,6 +6,8 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/binary"
+	"hash/crc32"
+	"strings"
 	"testing"
 
 	"github.com/apache/thrift/lib/go/thrift"
@@ -14,6 +16,7 @@ import (
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/encryption"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
@@ -122,6 +125,99 @@ func TestReadPageRawDataEncryptedDictionaryHeader(t *testing.T) {
 	require.ErrorContains(t, err, "decrypt page header")
 }
 
+func TestEncryptedPageCRC(t *testing.T) {
+	t.Parallel()
+
+	key := []byte("0123456789abcdef")
+	aadPrefix := []byte("prefix")
+	fileUnique := []byte("file-unique")
+	body := []byte{0x2A, 0x00, 0x00, 0x00}
+	headers := map[string]*format.PageHeader{
+		"v1": {
+			Type: format.PageType_DATA_PAGE,
+			DataPageHeader: &format.DataPageHeader{
+				NumValues:               1,
+				Encoding:                format.Encoding_PLAIN,
+				DefinitionLevelEncoding: format.Encoding_RLE,
+				RepetitionLevelEncoding: format.Encoding_RLE,
+			},
+		},
+		"v2": {
+			Type:             format.PageType_DATA_PAGE_V2,
+			DataPageHeaderV2: &format.DataPageHeaderV2{NumValues: 1, NumRows: 1, Encoding: format.Encoding_PLAIN},
+		},
+		"dictionary": {
+			Type:                 format.PageType_DICTIONARY_PAGE,
+			DictionaryPageHeader: &format.DictionaryPageHeader{NumValues: 1, Encoding: format.Encoding_PLAIN},
+		},
+	}
+	algorithms := map[string]PageEncryptionAlgorithm{"gcm": PageEncryptionAESGCM, "ctr": PageEncryptionAESGCMCTR}
+	schemaHandler, colMetaData := testSchemaHandler(t), testColumnMetaData()
+	index := metaLeaf(schemaHandler, colMetaData)
+	readers := map[string]func(*thrift.TBufferedTransport, PageReadOptions) error{
+		"ReadPage": func(r *thrift.TBufferedTransport, opt PageReadOptions) error {
+			_, _, _, err := ReadPage(r, schemaHandler, index, colMetaData, &opt)
+			return err
+		},
+		"ReadPageRawData": func(r *thrift.TBufferedTransport, opt PageReadOptions) error {
+			_, err := ReadPageRawData(r, schemaHandler, index, colMetaData, &opt)
+			return err
+		},
+	}
+
+	for pageType, header := range headers {
+		headerType, bodyType := encryption.ModuleDataPageHeader, encryption.ModuleDataPage
+		if pageType == "dictionary" {
+			headerType, bodyType = encryption.ModuleDictionaryPageHeader, encryption.ModuleDictionaryPage
+		}
+		for algorithmName, algorithm := range algorithms {
+			bodyModule := encryptPageCTRModule(t, key, body)
+			if algorithm == PageEncryptionAESGCM {
+				bodyModule = encryptPageGCMModule(t, key, pageTestAAD(aadPrefix, fileUnique, bodyType), body)
+			}
+			// The format specification defines the CRC over the page as written to disk, after encryption.
+			storedCRC := int32(crc32.ChecksumIEEE(bodyModule))
+			for name, tc := range map[string]struct {
+				crc    *int32
+				mode   common.CRCMode
+				errMsg string
+			}{
+				"stored bytes, auto":      {&storedCRC, common.CRCAuto, ""},
+				"stored bytes, strict":    {&storedCRC, common.CRCStrict, ""},
+				"decrypted bytes, auto":   {common.ToPtr(int32(crc32.ChecksumIEEE(body))), common.CRCAuto, "page CRC mismatch"},
+				"without length, auto":    {common.ToPtr(int32(crc32.ChecksumIEEE(bodyModule[4:]))), common.CRCAuto, "page CRC mismatch"},
+				"decrypted bytes, ignore": {common.ToPtr(int32(crc32.ChecksumIEEE(body))), common.CRCIgnore, ""},
+				"absent, auto":            {nil, common.CRCAuto, ""},
+				"absent, strict":          {nil, common.CRCStrict, "page CRC required but not present"},
+			} {
+				sealed := *header
+				sealed.UncompressedPageSize, sealed.CompressedPageSize, sealed.Crc = int32(len(body)), int32(len(bodyModule)), tc.crc
+				headerModule := encryptPageGCMModule(t, key, pageTestAAD(aadPrefix, fileUnique, headerType), serializePageHeader(t, &sealed))
+				for readerName, read := range readers {
+					t.Run(strings.Join([]string{pageType, algorithmName, name, readerName}, "/"), func(t *testing.T) {
+						t.Parallel()
+						err := read(encryptedPageReader(headerModule, bodyModule), PageReadOptions{
+							CRCMode: tc.mode,
+							Decryptor: &PageDecryptor{
+								Algorithm:     algorithm,
+								Key:           key,
+								AADPrefix:     aadPrefix,
+								AADFileUnique: fileUnique,
+							},
+						})
+						if tc.errMsg == "" {
+							require.NoError(t, err)
+							return
+						}
+						require.ErrorIs(t, err, perr.ErrInvalidFile)
+						require.ErrorContains(t, err, tc.errMsg)
+					})
+				}
+			}
+		}
+	}
+}
+
 func TestEncryptedPageErrors(t *testing.T) {
 	t.Parallel()
 
@@ -167,14 +263,18 @@ func TestEncryptedPageErrors(t *testing.T) {
 	_, err = decryptPageHeader(context.Background(), indexHeaderModule[4:], decryptor)
 	require.ErrorContains(t, err, "unsupported encrypted page type")
 
-	_, err = readEncryptedPageBody(encryptedPageReader([]byte{1, 2}), dataHeader, PageReadOptions{
+	_, err = ReadEncryptedPageBody(encryptedPageReader([]byte{1, 2}), dataHeader, PageReadOptions{
 		MaxPageSize: 100,
 		Decryptor:   decryptor,
 	})
 	require.ErrorContains(t, err, "read encrypted module length")
 
+	oversized := binary.LittleEndian.AppendUint32(nil, DefaultMaxPageSize+1)
+	_, err = ReadEncryptedPageBody(encryptedPageReader(oversized), dataHeader, PageReadOptions{Decryptor: decryptor})
+	require.EqualError(t, err, "read encrypted page module: page size 268435457 exceeds limit 268435456 (see reader.WithMaxPageSize)")
+
 	badBody := encryptPageGCMModule(t, key, []byte("wrong aad"), []byte{1, 2, 3, 4})
-	_, err = readEncryptedPageBody(encryptedPageReader(badBody), dataHeader, PageReadOptions{
+	_, err = ReadEncryptedPageBody(encryptedPageReader(badBody), dataHeader, PageReadOptions{
 		MaxPageSize: 100,
 		Decryptor:   decryptor,
 	})

@@ -11,7 +11,6 @@ import (
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/compress"
-	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
@@ -102,7 +101,7 @@ func ReadPageRawData(thriftReader *thrift.TBufferedTransport, schemaHandler *sch
 	}
 	var buf []byte
 	if opt.Decryptor != nil {
-		buf, err = readEncryptedPageBody(thriftReader, pageHeader, opt)
+		buf, err = ReadEncryptedPageBody(thriftReader, pageHeader, opt)
 		if err != nil {
 			return nil, fmt.Errorf("read encrypted page body: %w", err)
 		}
@@ -111,10 +110,9 @@ func ReadPageRawData(thriftReader *thrift.TBufferedTransport, schemaHandler *sch
 		if _, err := io.ReadFull(thriftReader, buf); err != nil {
 			return nil, fmt.Errorf("read page body: %w", err)
 		}
-	}
-
-	if err := common.ValidatePageCRC(pageHeader.IsSetCrc(), pageHeader.GetCrc(), opt.CRCMode, buf); err != nil {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "CRC validation failed: %w", err)
+		if err := CheckPageCRC(pageHeader, opt.CRCMode, buf); err != nil {
+			return nil, err
+		}
 	}
 
 	page.Header = pageHeader

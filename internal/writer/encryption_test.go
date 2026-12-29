@@ -3,6 +3,10 @@ package writer
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"fmt"
+	"hash/crc32"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -541,6 +545,80 @@ func TestEncryptPageUpdatesCompressedPageSize(t *testing.T) {
 			require.Equal(t, int32(tt.bodyLen+tt.encryptedExtra), page.Header.CompressedPageSize,
 				"CompressedPageSize must reflect encrypted body module size so readers advance correctly")
 		})
+	}
+}
+
+func TestEncryptedWriterCRC(t *testing.T) {
+	t.Parallel()
+
+	type record struct {
+		ID    int32  `parquet:"name=id, type=INT32"`
+		Name  string `parquet:"name=name, type=BYTE_ARRAY, convertedtype=UTF8, encoding=RLE_DICTIONARY"`
+		Plain int32  `parquet:"name=plain, type=INT32"`
+	}
+	key := []byte("0123456789abcdef")
+	for name, algorithm := range map[string]EncryptionAlgorithm{"gcm": EncryptionAESGCMV1, "ctr": EncryptionAESGCMCTRV1} {
+		for version, dataPage := range map[int32]format.PageType{1: format.PageType_DATA_PAGE, 2: format.PageType_DATA_PAGE_V2} {
+			t.Run(fmt.Sprintf("%s/v%d", name, version), func(t *testing.T) {
+				t.Parallel()
+
+				pw, buf, err := createTestParquetWriter(
+					new(record),
+					WithNP(1),
+					WithPageSize(32),
+					WithDataPageVersion(version),
+					WithWriteCRC(true),
+					WithEncryptionAlgorithm(algorithm),
+					WithFooterKey(key),
+					WithColumnEncrypted(columnpath.Path{"id"}),
+					WithColumnEncrypted(columnpath.Path{"name"}),
+				)
+				require.NoError(t, err)
+				want := make([]record, 40)
+				for i := range want {
+					want[i] = record{ID: int32(i), Name: fmt.Sprintf("name-%d", i%5), Plain: int32(i)}
+					require.NoError(t, pw.Write(context.Background(), want[i]))
+				}
+				require.NoError(t, pw.WriteStop(context.Background()))
+
+				data := buf.Bytes()
+				pr, err := reader.NewParquetReader(context.Background(), bytes.NewReader(data), int64(len(data)), new(record),
+					reader.WithNP(1), reader.WithFooterKey(key), reader.WithCRCMode(reader.CRCStrict))
+				require.NoError(t, err)
+				defer func() { require.NoError(t, pr.ReadStop(context.Background())) }()
+
+				for column, wantColumn := range []struct {
+					encrypted bool
+					types     []format.PageType
+				}{
+					{true, []format.PageType{dataPage}},
+					{true, []format.PageType{format.PageType_DICTIONARY_PAGE, dataPage}},
+					{false, []format.PageType{dataPage}},
+				} {
+					require.Equal(t, wantColumn.encrypted, pr.Footer.RowGroups[0].Columns[column].CryptoMetadata != nil)
+					pages, err := pr.GetAllPageHeaders(context.Background(), 0, column)
+					require.NoError(t, err)
+					var types []format.PageType
+					for _, page := range pages {
+						types = append(types, page.PageType)
+						require.True(t, page.HasCRC)
+						if !wantColumn.encrypted {
+							continue // CRCStrict checks the plaintext column below
+						}
+						// Each page is a length-prefixed header module, then a length-prefixed body module.
+						body := data[page.Offset:]
+						body = body[4+binary.LittleEndian.Uint32(body):]
+						body = body[:4+binary.LittleEndian.Uint32(body)]
+						require.Equal(t, int32(crc32.ChecksumIEEE(body)), page.CRC)
+					}
+					require.Equal(t, wantColumn.types, slices.Compact(types))
+				}
+
+				got := make([]record, len(want))
+				require.NoError(t, pr.Read(context.Background(), &got))
+				require.Equal(t, want, got)
+			})
+		}
 	}
 }
 

@@ -3,11 +3,14 @@ package layout
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
+	"io"
 
 	"github.com/apache/thrift/lib/go/thrift"
 
 	"github.com/parquet-tools/parquet-go/format"
+	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/encryption"
 	"github.com/parquet-tools/parquet-go/internal/perr"
 )
@@ -78,17 +81,30 @@ func readPageHeaderFromBytes(ctx context.Context, buf []byte) (*format.PageHeade
 	return pageHeader, nil
 }
 
-func readEncryptedPageBody(thriftReader *thrift.TBufferedTransport, pageHeader *format.PageHeader, opt PageReadOptions) ([]byte, error) {
-	module, err := ReadPageModule(thriftReader, opt.MaxPageSize)
+// ReadEncryptedPageBody reads a page body from r, checks its CRC and decrypts it with opt.Decryptor.
+func ReadEncryptedPageBody(r io.Reader, pageHeader *format.PageHeader, opt PageReadOptions) ([]byte, error) {
+	module, err := ReadPageModule(r, ResolveSizeLimit(opt.MaxPageSize, DefaultMaxPageSize))
 	if err != nil {
 		return nil, fmt.Errorf("read encrypted page module: %w", err)
 	}
-
-	moduleType := encryptedPageModuleType(pageHeader)
-	if opt.Decryptor.Algorithm == PageEncryptionAESGCMCTR {
-		return encryption.DecryptCTR(opt.Decryptor.Key, module)
+	if opt.CRCMode != common.CRCIgnore {
+		// The CRC is over the page as written to disk, so it includes the module's length prefix.
+		length := binary.LittleEndian.AppendUint32(nil, uint32(len(module)))
+		if err := CheckPageCRC(pageHeader, opt.CRCMode, length, module); err != nil {
+			return nil, err
+		}
 	}
-	return encryption.DecryptGCM(opt.Decryptor.Key, pageAAD(opt.Decryptor, moduleType), module)
+
+	var body []byte
+	if opt.Decryptor.Algorithm == PageEncryptionAESGCMCTR {
+		body, err = encryption.DecryptCTR(opt.Decryptor.Key, module)
+	} else {
+		body, err = encryption.DecryptGCM(opt.Decryptor.Key, pageAAD(opt.Decryptor, encryptedPageModuleType(pageHeader)), module)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("decrypt page body: %w", err)
+	}
+	return body, nil
 }
 
 func encryptedPageModuleType(pageHeader *format.PageHeader) encryption.ModuleType {

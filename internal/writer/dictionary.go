@@ -41,7 +41,7 @@ func (pw *ParquetWriter) tableToDictPages(leaf int, table *layout.Table, compres
 		Context:         pw.context(),
 		PageSize:        int32(pw.pageSize),
 		CompressType:    compressionType,
-		WriteCRC:        pw.writeCRC,
+		WriteCRC:        pw.writePlainCRC(leaf),
 		Compressor:      compressor,
 		DataPageVersion: pw.dataPageVersion,
 	})
@@ -89,7 +89,7 @@ func (pw *ParquetWriter) buildDictionaryChunk(leaf int, pages []*layout.Page, co
 		Context:         pw.context(),
 		CompressType:    compressionType,
 		DataPageVersion: pw.dataPageVersion,
-		WriteCRC:        pw.writeCRC,
+		WriteCRC:        pw.writePlainCRC(leaf),
 		Compressor:      pw.compressorForColumn(leaf),
 	}); err != nil {
 		return nil, fmt.Errorf("finalize dict data pages for column %s: %w", pw.leafName(leaf), err)
@@ -98,7 +98,7 @@ func (pw *ParquetWriter) buildDictionaryChunk(leaf int, pages []*layout.Page, co
 		Context:      pw.context(),
 		PageSize:     int32(pw.pageSize),
 		CompressType: compressionType,
-		WriteCRC:     pw.writeCRC,
+		WriteCRC:     pw.writePlainCRC(leaf),
 		Compressor:   pw.compressorForColumn(leaf),
 	})
 	if err != nil {

@@ -216,8 +216,12 @@ func (pw *ParquetWriter) encryptPage(page *layout.Page, key []byte, rowGroupOrdi
 	if page.Header.CompressedPageSize, err = encoding.Int32Length(len(encodedBody), "encrypted page size"); err != nil {
 		return err
 	}
+	// The CRC is over the page as written to disk, so it waits for the encrypted body.
+	if pw.writeCRC {
+		page.Header.Crc = common.ToPtr(int32(common.ComputePageCRC(encodedBody)))
+	}
 
-	// Re-serialize the header with the updated CompressedPageSize.
+	// Re-serialize the header with the updated CompressedPageSize and CRC.
 	headerBuf, err := serializeCompact(pw.context(), page.Header)
 	if err != nil {
 		return fmt.Errorf("re-serialize page header: %w", err)

@@ -1134,7 +1134,7 @@ See [Swift source details](source/README.md#swift) for stream limits, object-ver
 
 ### CRC Page Checksums
 
-The Parquet format defines an optional CRC32 field in `PageHeader`. The checksum covers the compressed page data, not the page header itself.
+The Parquet format defines an optional CRC32 field in `PageHeader`. The checksum covers the page data as stored in the file, after compression and any encryption, not the page header itself.
 
 Reader validation is controlled with `parquet.WithCRCMode`.
 
@@ -1157,6 +1157,8 @@ pw, err := parquet.NewWriter[Student](ctx, fw, parquet.WithWriteCRC(true))
 ```
 
 CRC is computed for data pages, dictionary pages, and dictionary-encoded data pages.
+
+Encrypted pages written with `WithWriteCRC` by hangxie/parquet-go, or by this library up to v0.0.2, carry checksums of the unencrypted data. `CRCAuto` and `CRCStrict` reject them, so read those files with `CRCIgnore`.
 
 ### Bloom Filters
 

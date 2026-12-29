@@ -10,6 +10,7 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/compress"
 	"github.com/parquet-tools/parquet-go/internal/encryption"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 	"github.com/parquet-tools/parquet-go/internal/types"
 )
@@ -33,6 +34,14 @@ func ReadPageModule(r io.Reader, maxPageSize int64) ([]byte, error) {
 		return nil, PageSizeError(sizeErr.Size, sizeErr.Limit)
 	}
 	return module, err
+}
+
+// CheckPageCRC checks pageHeader's CRC over the stored bytes of the page body.
+func CheckPageCRC(pageHeader *format.PageHeader, mode common.CRCMode, stored ...[]byte) error {
+	if err := common.ValidatePageCRC(pageHeader.IsSetCrc(), pageHeader.GetCrc(), mode, stored...); err != nil {
+		return perr.Errorf(perr.ErrInvalidFile, "CRC validation failed: %w", err)
+	}
+	return nil
 }
 
 // Validate rejects size limits other than a positive value, 0 (default) or NoSizeLimit.

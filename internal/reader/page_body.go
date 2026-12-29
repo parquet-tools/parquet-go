@@ -6,11 +6,8 @@ import (
 	"io"
 
 	"github.com/parquet-tools/parquet-go/format"
-	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/compress"
-	"github.com/parquet-tools/parquet-go/internal/encryption"
 	"github.com/parquet-tools/parquet-go/internal/layout"
-	"github.com/parquet-tools/parquet-go/internal/perr"
 )
 
 // decodeDictionaryPage decodes an uncompressed dictionary page; a positive expectedWidth fixes the FIXED_LEN_BYTE_ARRAY width.
@@ -54,41 +51,31 @@ func pageCompressor(opt layout.PageReadOptions) *compress.Compressor {
 	return compress.DefaultCompressor()
 }
 
-// readPageBody seeks to dataOffset, reads the page body, decrypting it with any opt.Decryptor,
-// checks its CRC and decompresses it.
+// readPageBody seeks to dataOffset, reads the page body, checks its CRC, decrypts it with any
+// opt.Decryptor and decompresses it.
 func readPageBody(pFile io.ReadSeeker, dataOffset int64, pageHeader *format.PageHeader, codec format.CompressionCodec, opt layout.PageReadOptions) ([]byte, error) {
-	decryptor := opt.Decryptor
 	if _, err := pFile.Seek(dataOffset, io.SeekStart); err != nil {
 		return nil, fmt.Errorf("seek to page data: %w", err)
 	}
 
-	maxPageSize := layout.ResolveSizeLimit(opt.MaxPageSize, layout.DefaultMaxPageSize)
+	opt.MaxPageSize = layout.ResolveSizeLimit(opt.MaxPageSize, layout.DefaultMaxPageSize)
 	var compressedData []byte
-	if decryptor == nil {
-		if err := checkCompressedPageSize(pageHeader, maxPageSize); err != nil {
+	if opt.Decryptor == nil {
+		if err := checkCompressedPageSize(pageHeader, opt.MaxPageSize); err != nil {
 			return nil, err
 		}
 		compressedData = make([]byte, pageHeader.CompressedPageSize)
 		if _, err := io.ReadFull(pFile, compressedData); err != nil {
 			return nil, fmt.Errorf("read compressed page data: %w", err)
 		}
+		if err := layout.CheckPageCRC(pageHeader, opt.CRCMode, compressedData); err != nil {
+			return nil, err
+		}
 	} else {
-		module, err := layout.ReadPageModule(pFile, maxPageSize)
-		if err != nil {
+		var err error
+		if compressedData, err = layout.ReadEncryptedPageBody(pFile, pageHeader, opt); err != nil {
 			return nil, fmt.Errorf("read encrypted page body: %w", err)
 		}
-		if decryptor.Algorithm == layout.PageEncryptionAESGCMCTR {
-			compressedData, err = encryption.DecryptCTR(decryptor.Key, module)
-		} else {
-			compressedData, err = encryption.DecryptGCM(decryptor.Key, dictionaryOrDataPageAAD(decryptor, pageHeader), module)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("decrypt page body: %w", err)
-		}
-	}
-
-	if err := common.ValidatePageCRC(pageHeader.IsSetCrc(), pageHeader.GetCrc(), opt.CRCMode, compressedData); err != nil {
-		return nil, perr.Errorf(perr.ErrInvalidFile, "CRC validation failed: %w", err)
 	}
 
 	uncompressed, err := pageCompressor(opt).UncompressWithExpectedSize(compressedData, codec, int64(pageHeader.UncompressedPageSize))
@@ -96,14 +83,4 @@ func readPageBody(pFile io.ReadSeeker, dataOffset int64, pageHeader *format.Page
 		return nil, fmt.Errorf("decompress page data: %w", err)
 	}
 	return uncompressed, nil
-}
-
-func dictionaryOrDataPageAAD(decryptor *layout.PageDecryptor, pageHeader *format.PageHeader) []byte {
-	moduleType := encryption.ModuleDataPage
-	pageOrdinal := decryptor.PageOrdinal
-	if pageHeader.GetType() == format.PageType_DICTIONARY_PAGE {
-		moduleType = encryption.ModuleDictionaryPage
-		pageOrdinal = 0
-	}
-	return encryption.AAD(decryptor.AADPrefix, decryptor.AADFileUnique, moduleType, decryptor.RowGroupOrdinal, decryptor.ColumnOrdinal, pageOrdinal)
 }
