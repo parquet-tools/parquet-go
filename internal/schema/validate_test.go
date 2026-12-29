@@ -246,3 +246,63 @@ func TestValidateDecimalSchema(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateLeafParameters(t *testing.T) {
+	leaf := func(pT format.Type, length int32, lt *format.LogicalType) *format.SchemaElement {
+		return &format.SchemaElement{Name: "x", Type: &pT, TypeLength: &length, LogicalType: lt}
+	}
+	decimal := func(precision, scale int32) *format.LogicalType {
+		return &format.LogicalType{DECIMAL: &format.DecimalType{Precision: precision, Scale: scale}}
+	}
+	integer := func(width int8) *format.LogicalType {
+		return &format.LogicalType{INTEGER: &format.IntType{BitWidth: width}}
+	}
+	legacy := leaf(format.Type_INT32, 0, nil)
+	legacy.ConvertedType = common.ToPtr(format.ConvertedType_DECIMAL)
+	shadowed := leaf(format.Type_INT32, 0, decimal(9, 2))
+	shadowed.ConvertedType = common.ToPtr(format.ConvertedType_DECIMAL)
+
+	for name, tc := range map[string]struct {
+		element *format.SchemaElement
+		wantErr string
+	}{
+		"nil":                          {},
+		"group":                        {element: &format.SchemaElement{Name: "g", NumChildren: common.ToPtr(int32(1))}},
+		"unannotated":                  {element: leaf(format.Type_INT32, 0, nil)},
+		"decimal":                      {element: leaf(format.Type_INT32, 0, decimal(9, 9))},
+		"decimal precision":            {element: leaf(format.Type_INT64, 0, decimal(-1, 0)), wantErr: "invalid DECIMAL precision -1"},
+		"decimal scale":                {element: leaf(format.Type_BYTE_ARRAY, 0, decimal(3, 5)), wantErr: "scale 5"},
+		"decimal over INT64":           {element: leaf(format.Type_INT64, 0, decimal(19, 0)), wantErr: "exceeds maximum 18 for INT64"},
+		"decimal over fixed length":    {element: leaf(format.Type_FIXED_LEN_BYTE_ARRAY, 8, decimal(19, 0)), wantErr: "exceeds maximum 18 for FIXED_LEN_BYTE_ARRAY"},
+		"decimal on FLOAT":             {element: leaf(format.Type_FLOAT, 0, decimal(0, 5))},
+		"legacy decimal":               {element: legacy, wantErr: "invalid DECIMAL precision 0"},
+		"legacy decimal is shadowed":   {element: shadowed},
+		"integer width on INT32":       {element: leaf(format.Type_INT32, 0, integer(24)), wantErr: "invalid INTEGER bit width 24"},
+		"integer width on INT64":       {element: leaf(format.Type_INT64, 0, integer(24)), wantErr: "invalid INTEGER bit width 24"},
+		"integer on the other integer": {element: leaf(format.Type_INT64, 0, integer(8))},
+		"integer width on FLOAT":       {element: leaf(format.Type_FLOAT, 0, integer(24))},
+		"fixed length":                 {element: leaf(format.Type_FIXED_LEN_BYTE_ARRAY, 0, nil), wantErr: "requires a positive length"},
+		"fixed length, short UUID":     {element: leaf(format.Type_FIXED_LEN_BYTE_ARRAY, 8, &format.LogicalType{UUID: format.NewUUIDType()})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateLeafParameters(tc.element)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+
+	// A schema a caller asks to read with is held to the same rule.
+	for _, input := range []any{
+		[]string{"name=x, type=INT32, convertedtype=DECIMAL, scale=5"},
+		[]string{"name=x, type=INT32, logicaltype=DECIMAL, logicaltype.precision=10, logicaltype.scale=2"},
+		new(struct {
+			X int32 `parquet:"name=x, type=INT32, convertedtype=DECIMAL, precision=3, scale=5"`
+		}),
+	} {
+		_, err := NewReadSchema(input)
+		require.ErrorContains(t, err, "DECIMAL precision")
+	}
+}

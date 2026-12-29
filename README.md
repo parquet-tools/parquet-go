@@ -447,6 +447,14 @@ Readers can recover data even when `ValidateSchema` reports an incompatible anno
 
 The string parser also falls back to the physical type for a `TIMESTAMP` without a unit.
 
+Some declarations leave a column's values without a defined meaning, and those are errors rather than fallbacks, in a file and in a read schema built from tags:
+
+- a `DECIMAL` whose precision is not positive or is too large for its physical type, or whose scale is negative or greater than its precision;
+- an `INTEGER` whose bit width is not 8, 16, 32 or 64;
+- a `FIXED_LEN_BYTE_ARRAY` without a positive length.
+
+A `Reader` that selects such a column of a file fails to open with an error matching `parquet.ErrInvalidFile`. A `ColumnReader` opens and fails only when it reads that column, so the footer and the other columns stay available.
+
 | Logical Type | Primitive Type | Inferred Go type |
 | --- | --- | --- |
 | `STRING` (legacy `UTF8`) | `BYTE_ARRAY` | `string` |

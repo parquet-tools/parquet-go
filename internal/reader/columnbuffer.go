@@ -128,15 +128,20 @@ func newColumnBuffer(r io.ReaderAt, size int64, footer *format.FileMetaData, sch
 		mapping = &columnSchemaMapping{positional: true}
 	}
 	res.leafOrdinal = mapping.leafOrdinal(schemaHandler, fileSchema, index, caseInsensitive)
-	var schemaErr error
-	if standalone {
-		schemaErr = res.validateStandaloneColumn()
-	} else if len(footer.GetRowGroups()) > 0 {
-		// As in the standalone check, a file without row groups has no data to misread.
-		schemaErr = mapping.validate(schemaHandler, fileSchema, index, caseInsensitive)
-	}
-	if schemaErr != nil {
-		return nil, schemaErr
+	// A file without row groups has no data to misread.
+	if len(footer.GetRowGroups()) > 0 {
+		// Comparing schemas would report a broken file leaf as a mismatch, so check the leaf first.
+		err := res.validateFileLeaf()
+		switch {
+		case err != nil:
+		case standalone:
+			err = res.validateStandaloneColumn()
+		default:
+			err = mapping.validate(schemaHandler, fileSchema, index, caseInsensitive)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := res.context().Err(); err != nil {
 		return nil, fmt.Errorf("column %s: %w", columnDisplayName(schemaHandler, index), err)

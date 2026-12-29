@@ -99,6 +99,9 @@ func (b builder) element(info *Tag) (*format.SchemaElement, error) {
 	applyFixedTypeLength(schema, info)
 
 	if b.forRead {
+		if err := ValidateLeafParameters(schema); err != nil {
+			return nil, fmt.Errorf("validate schema element [%s]: %w", info.ExName, err)
+		}
 		discardIncompatibleAnnotation(schema)
 	}
 	if err := ValidateSchemaElement(schema); err != nil {

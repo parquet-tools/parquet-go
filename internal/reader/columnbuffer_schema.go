@@ -269,9 +269,22 @@ func hiddenChunkPath(chunk *format.ColumnChunk) []string {
 	return chunk.CryptoMetadata.ENCRYPTION_WITH_COLUMN_KEY.GetPathInSchema()
 }
 
+// validateFileLeaf rejects a file column whose declared parameters give its values no defined meaning.
+func (cbt *ColumnBufferType) validateFileLeaf() error {
+	// The file's schema handler has dropped the annotations readers ignore, so check the footer's own element.
+	leaves := schema.Leaves(cbt.fileSchema())
+	if cbt.leafOrdinal < 0 || cbt.leafOrdinal >= len(leaves) {
+		return nil
+	}
+	if err := schema.ValidateLeafParameters(cbt.Footer.Schema[leaves[cbt.leafOrdinal]]); err != nil {
+		return perr.Errorf(perr.ErrInvalidFile, "column %s: %w", columnDisplayName(cbt.SchemaHandler, cbt.index), err)
+	}
+	return nil
+}
+
 func (cbt *ColumnBufferType) validateStandaloneColumn() error {
 	requested, index := cbt.SchemaHandler, cbt.index
-	if len(cbt.Footer.RowGroups) == 0 || len(cbt.Footer.Schema) == 0 || cbt.Footer.Schema[0] == nil {
+	if len(cbt.Footer.Schema) == 0 || cbt.Footer.Schema[0] == nil {
 		return nil
 	}
 	ordinal, err := cbt.chunkIndex(0)
