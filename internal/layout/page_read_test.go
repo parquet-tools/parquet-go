@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
+	"io"
 	"runtime"
 	"testing"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/encoding"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
@@ -605,30 +608,6 @@ func TestReadPageErrorCases(t *testing.T) {
 		PathInSchema: []string{"test_col"},
 	}
 
-	// Helper function to create invalid page with index type
-	createIndexPageData := func() []byte {
-		header := &format.PageHeader{
-			Type:                 format.PageType_INDEX_PAGE,
-			CompressedPageSize:   4,
-			UncompressedPageSize: 4,
-		}
-
-		var buf bytes.Buffer
-		transport := thrift.NewTMemoryBufferLen(1024)
-		protocol := thrift.NewTCompactProtocolConf(transport, nil)
-		if err := header.Write(context.Background(), protocol); err != nil {
-			require.NoError(t, err)
-		}
-		if err := protocol.Flush(context.Background()); err != nil {
-			require.NoError(t, err)
-		}
-		headerData := transport.Bytes()
-		buf.Write(headerData)
-
-		buf.Write([]byte{0x00, 0x00, 0x00, 0x00})
-		return buf.Bytes()
-	}
-
 	// Helper function to create malformed data page v2
 	createMalformedDataPageV2 := func() []byte {
 		header := &format.PageHeader{
@@ -669,17 +648,6 @@ func TestReadPageErrorCases(t *testing.T) {
 		colMetaData  *format.ColumnMetaData
 		errorMessage string
 	}{
-		{
-			name: "unsupported index page",
-			setupData: func() *thrift.TBufferedTransport {
-				data := createIndexPageData()
-				mem := thrift.NewTMemoryBuffer()
-				mem.Write(data)
-				return thrift.NewTBufferedTransport(mem, 1024)
-			},
-			colMetaData:  colMetaDataCompressed,
-			errorMessage: "INDEX_PAGE",
-		},
 		{
 			name: "malformed data page v2",
 			setupData: func() *thrift.TBufferedTransport {
@@ -756,17 +724,77 @@ func TestPageDecode_V2NonDictionaryEncoding(t *testing.T) {
 	require.Equal(t, int64(0), page.DataTable.Values[0])
 }
 
-func TestReadPageRawData_UnsupportedPageType(t *testing.T) {
+// The format lets page types be added, so a page that is neither data nor dictionary is stepped over.
+func TestReadPage_SkipsOtherPageTypes(t *testing.T) {
 	sh, cmd := simpleInt32Schema(t)
-	header := &format.PageHeader{
-		Type:                 format.PageType_INDEX_PAGE,
-		CompressedPageSize:   4,
-		UncompressedPageSize: 4,
+	body := []byte{1, 0, 0, 0}
+	crc := int32(crc32.ChecksumIEEE(body))
+	page := func(h *format.PageHeader) []byte {
+		h.CompressedPageSize, h.UncompressedPageSize = 4, 4
+		return append(serializePageHeader(t, h), body...)
 	}
-	reader := bufferedTransportFrom(serializePageHeader(t, header), []byte{0, 0, 0, 0})
-	_, err := ReadPageRawData(reader, sh, metaLeaf(sh, cmd), cmd, nil)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "unsupported page type")
+	data := page(&format.PageHeader{Type: format.PageType_DATA_PAGE, Crc: &crc, DataPageHeader: &format.DataPageHeader{
+		NumValues: 1, Encoding: format.Encoding_PLAIN, DefinitionLevelEncoding: format.Encoding_RLE, RepetitionLevelEncoding: format.Encoding_RLE,
+	}})
+	index := page(&format.PageHeader{Type: format.PageType_INDEX_PAGE, IndexPageHeader: format.NewIndexPageHeader()})
+	future := page(&format.PageHeader{Type: format.PageType(99)})
+	withCRC := page(&format.PageHeader{Type: format.PageType_INDEX_PAGE, Crc: &crc})
+	badCRC := page(&format.PageHeader{Type: format.PageType_INDEX_PAGE, Crc: common.ToPtr(crc + 1)})
+	empty := serializePageHeader(t, &format.PageHeader{Type: format.PageType_INDEX_PAGE})
+	negative := serializePageHeader(t, &format.PageHeader{Type: format.PageType_INDEX_PAGE, CompressedPageSize: -1})
+	large := append(serializePageHeader(t, &format.PageHeader{Type: format.PageType_INDEX_PAGE, CompressedPageSize: 1 << 16}), make([]byte, 1<<16)...)
+	// Its body is missing, which is only found by reading on, so the declared size must not be allocated.
+	missingBody := serializePageHeader(t, &format.PageHeader{Type: format.PageType_INDEX_PAGE, Crc: &crc, CompressedPageSize: 64 << 20})
+
+	for name, tc := range map[string]struct {
+		pages   [][]byte
+		opts    PageReadOptions
+		wantErr string
+		wantIs  error
+	}{
+		"index page":                    {pages: [][]byte{index, data}},
+		"page type of a later format":   {pages: [][]byte{future, data}},
+		"several":                       {pages: [][]byte{index, future, empty, index, data}},
+		"valid CRC":                     {pages: [][]byte{withCRC, data}, opts: PageReadOptions{CRCMode: common.CRCStrict}},
+		"bad CRC":                       {pages: [][]byte{badCRC, data}, wantErr: "CRC validation failed", wantIs: perr.ErrInvalidFile},
+		"bad CRC ignored":               {pages: [][]byte{badCRC, data}, opts: PageReadOptions{CRCMode: common.CRCIgnore}},
+		"no CRC where one is required":  {pages: [][]byte{index, data}, opts: PageReadOptions{CRCMode: common.CRCStrict}, wantErr: "CRC validation failed", wantIs: perr.ErrInvalidFile},
+		"negative size":                 {pages: [][]byte{negative, data}, wantErr: "skip page of type 1: negative compressed page size -1", wantIs: perr.ErrInvalidFile},
+		"over the page size limit":      {pages: [][]byte{large, data}, opts: PageReadOptions{MaxPageSize: 4}},
+		"body cut short":                {pages: [][]byte{index[:len(index)-1]}, wantErr: "skip page of type 1: read page body", wantIs: io.ErrUnexpectedEOF},
+		"body missing":                  {pages: [][]byte{missingBody}, wantErr: "skip page of type 1: read page body", wantIs: io.ErrUnexpectedEOF},
+		"nothing after the other pages": {pages: [][]byte{index}, wantErr: "read page header"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			check := func(page *Page, err error) {
+				t.Helper()
+				if tc.wantErr != "" {
+					require.ErrorContains(t, err, tc.wantErr)
+					if tc.wantIs != nil {
+						require.ErrorIs(t, err, tc.wantIs)
+					}
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, format.PageType_DATA_PAGE, page.Header.GetType())
+			}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			read, numValues, _, err := ReadPage(bufferedTransportFrom(tc.pages...), sh, metaLeaf(sh, cmd), cmd, &tc.opts)
+			runtime.ReadMemStats(&after)
+			require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20))
+			check(read, err)
+			if err == nil {
+				require.EqualValues(t, 1, numValues)
+				require.Equal(t, []any{int32(1)}, read.DataTable.Values)
+			}
+			raw, err := ReadPageRawData(bufferedTransportFrom(tc.pages...), sh, metaLeaf(sh, cmd), cmd, &tc.opts)
+			check(raw, err)
+			if err == nil {
+				require.Equal(t, body, raw.RawData)
+			}
+		})
+	}
 }
 
 func TestReadPageRawData_ReadBodyError(t *testing.T) {

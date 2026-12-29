@@ -92,7 +92,7 @@ func WithColumnKey(path columnpath.Path, key []byte) ReaderOption {
 	})
 }
 
-// WithMaxPageSize limits each page's stored size; default 256 MB, -1 for none (unsafe for untrusted files).
+// WithMaxPageSize limits the stored size of each data or dictionary page read; default 256 MB, -1 for none (unsafe for untrusted files).
 func WithMaxPageSize(size int64) ReaderOption {
 	return readerOptionFunc(func(pr *ParquetReader) { pr.maxPageSize = size })
 }

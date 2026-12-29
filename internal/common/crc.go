@@ -20,6 +20,11 @@ const (
 // ValidatePageCRC checks a page's IEEE CRC-32 over its data slices, hashed in turn without
 // concatenating them.
 func ValidatePageCRC(hasCRC bool, expectedCRC int32, mode CRCMode, pageData ...[]byte) error {
+	return ValidatePageCRCSum(hasCRC, expectedCRC, mode, func() uint32 { return ComputePageCRC(pageData...) })
+}
+
+// ValidatePageCRCSum checks a page's CRC against sum, which is called only if mode needs it.
+func ValidatePageCRCSum(hasCRC bool, expectedCRC int32, mode CRCMode, sum func() uint32) error {
 	if mode == CRCIgnore {
 		return nil
 	}
@@ -31,11 +36,7 @@ func ValidatePageCRC(hasCRC bool, expectedCRC int32, mode CRCMode, pageData ...[
 		return nil
 	}
 
-	h := crc32.NewIEEE()
-	for _, d := range pageData {
-		h.Write(d)
-	}
-	actual := int32(h.Sum32())
+	actual := int32(sum())
 	if actual != expectedCRC {
 		return fmt.Errorf("page CRC mismatch: expected 0x%08X, got 0x%08X",
 			uint32(expectedCRC), uint32(actual))

@@ -341,7 +341,7 @@ func WithMaxDecompressedSize(size int64) ReaderOption {
 	})
 }
 
-// WithMaxPageSize limits each page's stored size.
+// WithMaxPageSize limits the stored size of each data or dictionary page read; pages of other types are skipped without being held in memory.
 func WithMaxPageSize(size int64) ReaderOption {
 	return readerOptFunc(func(cfg *readerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, ireader.WithMaxPageSize(size))

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"testing"
@@ -12,7 +13,9 @@ import (
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/common"
 	"github.com/parquet-tools/parquet-go/internal/layout"
+	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/writer"
 )
 
@@ -617,4 +620,144 @@ func TestNewColumnBuffer_InvalidSizeLimits(t *testing.T) {
 		_, err := NewColumnBuffer(newMockColumnBufferFileReader(nil), 0, footer, newSchemaHandlerWithPath("leaf"), columnpath.Path{"leaf"}, opts)
 		require.ErrorContains(t, err, "value must be positive, 0 or -1, got -2")
 	}
+}
+
+// extraPages says where withExtraPages puts pages, besides before the first data page and at the end of each column chunk.
+type extraPages struct {
+	between    bool // before every data page, so that no two pages an offset index lists abut
+	startChunk bool // data_page_offset names the leading extra pages where no dictionary page starts the chunk
+}
+
+// withExtraPages adds the extra bytes to each column chunk as where says, moving the offsets in the footer and offset indexes to match.
+func withExtraPages(t *testing.T, data, extra []byte, where extraPages) []byte {
+	t.Helper()
+	ctx := context.Background()
+	pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), nil, WithNP(1))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
+
+	out := []byte(common.MagicBytes)
+	var indexes []*format.OffsetIndex
+	for i, column := range pr.Footer.RowGroups[0].Columns {
+		meta := column.MetaData
+		pages, err := pr.GetAllPageHeaders(ctx, 0, i)
+		require.NoError(t, err)
+		index, err := pr.ReadOffsetIndex(ctx, 0, i)
+		require.NoError(t, err)
+		_, chunkEnd, err := indexedChunkRange(meta)
+		require.NoError(t, err)
+
+		dataPages := 0
+		for p, page := range pages {
+			end := chunkEnd
+			if p+1 < len(pages) {
+				end = pages[p+1].Offset
+			}
+			switch page.PageType {
+			case format.PageType_DICTIONARY_PAGE:
+				meta.DictionaryPageOffset = common.ToPtr(int64(len(out)))
+			case format.PageType_DATA_PAGE, format.PageType_DATA_PAGE_V2:
+				beforeExtra := int64(len(out))
+				if dataPages == 0 || where.between {
+					out = append(out, extra...)
+				}
+				if dataPages == 0 {
+					meta.DataPageOffset = int64(len(out))
+					if where.startChunk && !meta.IsSetDictionaryPageOffset() {
+						meta.DataPageOffset = beforeExtra
+					}
+				}
+				index.PageLocations[dataPages].Offset = int64(len(out))
+				dataPages++
+			default:
+				require.Failf(t, "unexpected page", "type %v at offset %d", page.PageType, page.Offset)
+			}
+			out = append(out, data[page.Offset:end]...)
+		}
+		require.Greater(t, dataPages, 2)
+		out = append(out, extra...)
+		chunkStart := meta.DataPageOffset
+		if meta.IsSetDictionaryPageOffset() {
+			chunkStart = *meta.DictionaryPageOffset
+		}
+		meta.TotalCompressedSize = int64(len(out)) - chunkStart
+		indexes = append(indexes, index)
+	}
+	for i, column := range pr.Footer.RowGroups[0].Columns {
+		serialized := serializeThrift(t, indexes[i])
+		column.OffsetIndexOffset = common.ToPtr(int64(len(out)))
+		column.OffsetIndexLength = common.ToPtr(int32(len(serialized)))
+		column.ColumnIndexOffset, column.ColumnIndexLength = nil, nil
+		out = append(out, serialized...)
+	}
+	footer := serializeThrift(t, pr.Footer)
+	out = append(out, footer...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(footer)))
+	return append(out, common.MagicBytes...)
+}
+
+func TestReadAndSkip_OtherPageTypes(t *testing.T) {
+	type record struct {
+		Name   string  `parquet:"name=name, type=BYTE_ARRAY, convertedtype=UTF8, encoding=RLE_DICTIONARY"`
+		ID     int64   `parquet:"name=id, type=INT64"`
+		Values []int64 `parquet:"name=values, type=INT64, repetitiontype=REPEATED"`
+	}
+	ctx := context.Background()
+	rows := make([]record, 40)
+	for i := range rows {
+		rows[i] = record{Name: fmt.Sprintf("name-%02d", i%7), ID: int64(i), Values: make([]int64, i%3+1)}
+		for j := range rows[i].Values {
+			rows[i].Values[j] = int64(i*10 + j)
+		}
+	}
+	page := func(h *format.PageHeader) []byte {
+		body := []byte("not a compressed page")
+		h.CompressedPageSize, h.UncompressedPageSize = int32(len(body)), int32(len(body))
+		return append(serializeTestPageHeader(t, h), body...)
+	}
+	extra := append(page(&format.PageHeader{Type: format.PageType_INDEX_PAGE, IndexPageHeader: format.NewIndexPageHeader()}), page(&format.PageHeader{Type: format.PageType(99)})...)
+
+	for name, tc := range map[string]struct {
+		where   extraPages
+		indexed []bool // the columns whose offset index still serves a skip
+	}{
+		"around the data pages":  {indexed: []bool{true, true, true}},
+		"between the data pages": {where: extraPages{between: true}, indexed: []bool{false, false, false}},
+		"at the chunk's start":   {where: extraPages{startChunk: true}, indexed: []bool{true, false, false}},
+	} {
+		for _, version := range []int32{1, 2} {
+			t.Run(fmt.Sprintf("%s/v%d", name, version), func(t *testing.T) {
+				data := withExtraPages(t, writeOffsetIndexRecords(t, new(record), rows, writer.WithPageSize(48),
+					writer.WithDataPageVersion(version), writer.WithCompressionCodec(format.CompressionCodec_SNAPPY)), extra, tc.where)
+				for skip := range rows {
+					pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), new(record), WithNP(1))
+					require.NoError(t, err)
+					require.NoError(t, pr.SkipRows(ctx, int64(skip)))
+					if skip == len(rows)/2 {
+						for i, cb := range pr.ColumnBuffers {
+							require.Equal(t, tc.indexed[i], cb.hasIndexedPageCursor(), "column %d", i)
+						}
+					}
+					got := make([]record, len(rows))
+					require.NoError(t, pr.Read(ctx, &got))
+					require.Equal(t, rows[skip:], got)
+					require.NoError(t, pr.ReadStop(ctx))
+				}
+			})
+		}
+	}
+
+	t.Run("no data page after them", func(t *testing.T) {
+		data := withExtraPages(t, writeOffsetIndexRecords(t, new(record), rows, writer.WithPageSize(48)), extra, extraPages{startChunk: true})
+		data = rewriteFooter(t, data, func(footer *format.FileMetaData) {
+			footer.RowGroups[0].Columns[1].MetaData.TotalCompressedSize = int64(len(extra))
+		})
+		pr, err := NewParquetReader(ctx, bytes.NewReader(data), int64(len(data)), new(record), WithNP(1))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, pr.ReadStop(ctx)) }()
+		got := make([]record, 1)
+		err = pr.Read(ctx, &got)
+		require.ErrorIs(t, err, perr.ErrInvalidFile)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	})
 }
