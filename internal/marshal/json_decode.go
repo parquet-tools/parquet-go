@@ -3,6 +3,7 @@ package marshal
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -31,6 +32,10 @@ func (d *jsonRowDecoder) decode(row any) (any, error) {
 	case []byte:
 		d.data.Reset(v)
 		input = &d.data
+	case JSONRow:
+		return nil, fmt.Errorf("JSON row must be string or []byte, got JSONRow")
+	case *JSONRow:
+		return nil, fmt.Errorf("JSON row must be string or []byte, got *JSONRow")
 	default:
 		return nil, fmt.Errorf("JSON row must be string or []byte, got %T", row)
 	}
@@ -49,20 +54,25 @@ func (d *jsonRowDecoder) decode(row any) (any, error) {
 	dec := json.NewDecoder(input)
 	dec.UseNumber()
 	if err := dec.Decode(&value); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("empty JSON input")
+		}
 		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("unexpected trailing JSON data")
 	}
 	return value, nil
 }
 
 // decodeStructKey reads the entire property name using the same number and UTF-8 rules as its row.
 func (d *jsonRowDecoder) decodeStructKey(key string) (map[string]any, error) {
-	// decode stops after the first value, so Valid is what rejects trailing input.
-	if !json.Valid([]byte(key)) {
-		return nil, fmt.Errorf("expected a single JSON object")
-	}
 	value, err := d.decode(key)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("expected a single JSON object: %w", err)
 	}
 	object, ok := value.(map[string]any)
 	if !ok {

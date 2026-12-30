@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/parquet-tools/parquet-go/internal/marshal"
 	"github.com/parquet-tools/parquet-go/internal/perr"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
-// JSONWriter writes JSON-schema-defined data to parquet files. It is not safe for concurrent
-// use; WithNP sets internal parallelism only.
+// JSONRow is an immutable, decoded JSON row ready for JSONWriter.Write.
+type JSONRow = marshal.JSONRow
+
+// JSONWriter writes JSON-schema-defined data to parquet files; Decode may run concurrently with Write, Flush, and WriteStop, while all other operations must be serialized.
 type JSONWriter struct {
 	ParquetWriter
 }
@@ -33,7 +36,15 @@ func NewJSONWriter(ctx context.Context, jsonSchema string, w io.Writer, opts ...
 	return res, nil
 }
 
-// Write decodes and buffers one JSON row (string or []byte) using ctx.
+// Decode parses and validates one JSON row (string or []byte) against the writer's schema.
+func (w *JSONWriter) Decode(src any) (*JSONRow, error) {
+	if w.rowEncoder == nil {
+		return nil, perr.Errorf(perr.ErrSchemaMismatch, "schema handler not initialized")
+	}
+	return w.rowEncoder.DecodeJSON(src, w.valueOptions...)
+}
+
+// Write decodes and buffers one JSON row (string, []byte, or *JSONRow) using ctx.
 func (w *JSONWriter) Write(ctx context.Context, src any) error {
 	if err := w.setContext(ctx); err != nil {
 		return err
@@ -41,7 +52,16 @@ func (w *JSONWriter) Write(ctx context.Context, src any) error {
 	if err := w.checkWritable(); err != nil {
 		return err
 	}
-	if err := w.rowEncoder.AppendJSON(src, w.valueOptions...); err != nil {
+	var err error
+	switch row := src.(type) {
+	case *JSONRow:
+		err = w.rowEncoder.AppendDecodedJSON(row)
+	case JSONRow:
+		err = fmt.Errorf("JSON row must be string, []byte, or *JSONRow; pass a pointer from Decode")
+	default:
+		err = w.rowEncoder.AppendJSON(src, w.valueOptions...)
+	}
+	if err != nil {
 		return &perr.RowError{Row: w.rowsAccepted, Err: err}
 	}
 	w.rowsAccepted++

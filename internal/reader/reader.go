@@ -307,7 +307,7 @@ func (pr *ParquetReader) fileSchemaHandler() *schema.SchemaHandler {
 
 // newFileSchemaHandler builds a validated handler over a copy of the footer schema.
 func newFileSchemaHandler(footer *format.FileMetaData) (*schema.SchemaHandler, error) {
-	// The copy isolates the handler from RenameSchema and preserves the original annotations.
+	// The copy isolates the handler from changes to the footer and preserves the original annotations.
 	return schema.NewReadSchema(footer.GetSchema())
 }
 

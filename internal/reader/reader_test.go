@@ -100,7 +100,7 @@ func TestNewFileSchemaHandler(t *testing.T) {
 	footer := &format.FileMetaData{Schema: []*format.SchemaElement{{Name: "root", NumChildren: common.ToPtr(int32(1))}, {Name: "v", Type: common.ToPtr(format.Type_INT32)}}}
 	sh, err := newFileSchemaHandler(footer)
 	require.NoError(t, err)
-	// Renaming the footer in place, as RenameSchema does, must not reach the handler.
+	// Modifying the footer in place must not reach the handler.
 	footer.Schema[1].Name = "V"
 	require.Equal(t, "v", sh.SchemaElements[1].GetName())
 

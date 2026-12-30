@@ -1416,3 +1416,18 @@ func TestJSONWriterNulls(t *testing.T) {
 		})
 	}
 }
+
+func TestJSONWriterDecode(t *testing.T) {
+	var uninit JSONWriter
+	row, err := uninit.Decode(`{"id":1}`)
+	require.ErrorContains(t, err, "schema handler not initialized")
+	require.Nil(t, row)
+
+	var buf bytes.Buffer
+	jw, err := NewJSONWriter(context.Background(), `{"Tag":"name=root","Fields":[{"Tag":"name=id, type=INT64"}]}`, &buf, WithNP(1))
+	require.NoError(t, err)
+	decoded, err := jw.Decode(`{"id":7}`)
+	require.NoError(t, err)
+	require.NoError(t, jw.Write(context.Background(), decoded))
+	require.NoError(t, jw.WriteStop(context.Background()))
+}

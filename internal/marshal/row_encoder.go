@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/cycle"
@@ -29,6 +30,8 @@ type RowEncoder struct {
 	jsonNodeBuf   *nodePool
 	jsonStack     []*jsonNode
 	jsonDecoder   jsonRowDecoder
+	jsonOwnerID   uint64
+	jsonPool      sync.Pool
 	bufferedBytes int64
 	numRows       int64
 }
@@ -47,7 +50,7 @@ func NewRowEncoder(sh *schema.SchemaHandler, opts ...types.ValueOption) (*RowEnc
 			}
 		}
 	}
-	return &RowEncoder{
+	re := &RowEncoder{
 		textColumns: textColumns,
 		sh:          sh,
 		root:        root,
@@ -55,7 +58,13 @@ func NewRowEncoder(sh *schema.SchemaHandler, opts ...types.ValueOption) (*RowEnc
 		leafNodes:   leafNodes,
 		marks:       make([]int, len(tables)),
 		structPlans: make(map[structPlanKey]*structPlan),
-	}, nil
+		jsonOwnerID: nextJSONRowOwnerID.Add(1),
+	}
+	numLeaves := len(tables)
+	re.jsonPool.New = func() any {
+		return newJSONDecodeScratch(numLeaves)
+	}
+	return re, nil
 }
 
 // BufferedBytes returns the approximate encoded byte size currently held in the column buffers.

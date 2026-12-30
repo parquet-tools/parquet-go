@@ -30,11 +30,20 @@ type strictJSONDecoder struct {
 
 // decode resets the decoder for new input while retaining its reusable storage.
 func (d *strictJSONDecoder) decode(input io.Reader) (any, error) {
-	// Preserve the existing duplicate-name and first-value semantics.
+	// Preserve duplicate-name semantics while requiring a single JSON value.
 	d.decoder.Reset(input, jsontext.AllowDuplicateNames(true))
 	var value any
 	if err := jsonv2.UnmarshalDecode(&d.decoder, &value, jsonv2.WithUnmarshalers(exactJSONNumbers)); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("empty JSON input")
+		}
 		return nil, err
+	}
+	if _, err := d.decoder.ReadToken(); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("unexpected trailing JSON data")
 	}
 	return value, nil
 }

@@ -1267,7 +1267,7 @@ func TestClosedWriterRejectsSchemaReplacement(t *testing.T) {
 }
 
 // A file name may hold the path delimiter; PathInSchema must keep it within one component (hangxie/parquet-go#754).
-func TestRenameSchemaKeepsDelimiterNames(t *testing.T) {
+func TestWriterSchemaKeepsDelimiterNames(t *testing.T) {
 	const schemaJSON = `{"Tag":"name=root","Fields":[
 		{"Tag":"name=a\u0001b, type=INT32"},
 		{"Tag":"name=a","Fields":[{"Tag":"name=b, type=INT32"}]},

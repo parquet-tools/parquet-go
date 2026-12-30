@@ -8,6 +8,9 @@ import (
 	iwriter "github.com/parquet-tools/parquet-go/internal/writer"
 )
 
+// JSONRow is an immutable, decoded JSON row ready for JSONWriter.Write.
+type JSONRow = iwriter.JSONRow
+
 // JSONWriter writes JSON-encoded rows against a JSON Parquet schema.
 type JSONWriter struct {
 	baseWriter
@@ -37,7 +40,12 @@ func CreateJSONFile(ctx context.Context, path, jsonSchema string, opts ...Writer
 	return w, nil
 }
 
-// Write decodes and buffers one JSON row (string or []byte) using ctx.
+// Decode parses and validates one JSON row (string or []byte) into an immutable *JSONRow; safe to call concurrently with Write, Flush, and Close, and every error means the row was rejected.
+func (w *JSONWriter) Decode(row any) (*JSONRow, error) {
+	return w.jw.Decode(row)
+}
+
+// Write decodes and buffers one JSON row (string, []byte, or *JSONRow from Decode) using ctx.
 func (w *JSONWriter) Write(ctx context.Context, row any) error {
 	return w.jw.Write(ctx, row)
 }
