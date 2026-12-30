@@ -204,8 +204,7 @@ func strToLogicalType(s string, lT *format.LogicalType, pT *format.Type, length 
 	return nil, false, nil
 }
 
-// StrToParquetTypeWithLogical scans a string to a parquet value in the value mode's grammar,
-// which README's Value Modes describes: logical text by default, or raw physical values.
+// StrToParquetTypeWithLogical parses logical text or raw physical values as described in docs/values.md.
 func StrToParquetTypeWithLogical(s string, pT *format.Type, cT *format.ConvertedType, lT *format.LogicalType, length, scale int, opts ...ValueOption) (any, error) {
 	if pT == nil {
 		return nil, errNoPhysicalType(s)
