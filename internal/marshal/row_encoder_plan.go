@@ -76,12 +76,12 @@ type structPlanKey struct {
 	typ  reflect.Type
 }
 
-func compileSchema(sh *schema.SchemaHandler) (*compiledNode, []*layout.Table, []*compiledNode, error) {
+func compileSchema(sh *schema.SchemaHandler) (*compiledNode, []*layout.TableBuffer, []*compiledNode, error) {
 	if sh == nil || len(sh.SchemaElements) == 0 {
 		return nil, nil, nil, fmt.Errorf("schema handler is empty")
 	}
 	leaves := schema.Leaves(sh)
-	tables := make([]*layout.Table, len(leaves))
+	tables := make([]*layout.TableBuffer, len(leaves))
 	for i, idx := range leaves {
 		tables[i] = newLeafTable(sh, idx)
 	}
@@ -93,9 +93,9 @@ func compileSchema(sh *schema.SchemaHandler) (*compiledNode, []*layout.Table, []
 	return root, tables, leafNodes, nil
 }
 
-func newLeafTable(sh *schema.SchemaHandler, idx int32) *layout.Table {
+func newLeafTable(sh *schema.SchemaHandler, idx int32) *layout.TableBuffer {
 	se := sh.SchemaElements[idx]
-	table := layout.NewEmptyTable()
+	table := layout.NewEmptyTableBuffer()
 	table.Path = schema.ColumnPath(sh, idx)
 	table.MaxDefinitionLevel, table.MaxRepetitionLevel = schema.MaxLevels(sh, idx)
 	table.RepetitionType = se.GetRepetitionType()

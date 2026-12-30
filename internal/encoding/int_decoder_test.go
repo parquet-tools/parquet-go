@@ -16,7 +16,7 @@ func TestIntDecoder(t *testing.T) {
 		if width > 0 {
 			values[1], values[5] = int64(1), int64(1)
 		}
-		data := WriteBitPacked(values, int64(width), true)
+		data := WriteBitPacked(values, int32(width), true)
 		d, err := NewIntDecoder(bytes.NewReader(data), width, uint64(len(values)), true, false)
 		require.NoError(t, err)
 		count, err := d.Count(0)
@@ -142,7 +142,7 @@ func TestIntDecoderConsumesPaddedRun(t *testing.T) {
 				for i := range values {
 					values[i] = int64(uint64(i) & mask)
 				}
-				encoded := WriteBitPacked(values, int64(width), true)
+				encoded := WriteBitPacked(values, int32(width), true)
 				// The following section is a one-value RLE run at width 8.
 				reader := bytes.NewReader(append(encoded, 2, 123))
 				d, err := NewIntDecoder(reader, width, 9, true, false)

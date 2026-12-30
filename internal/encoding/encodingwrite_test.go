@@ -2,7 +2,6 @@ package encoding
 
 import (
 	"fmt"
-	"math/bits"
 	"math/rand"
 	"testing"
 
@@ -19,15 +18,18 @@ func TestWriteBitPacked(t *testing.T) {
 	t.Run("standard", func(t *testing.T) {
 		testData := []struct {
 			nums     []any
+			bitWidth int32
 			expected []byte
 		}{
-			{[]any{0, 0, 0, 0, 0, 0, 0, 0}, []byte{3}},
-			{[]any{0, 1, 2, 3, 4, 5, 6, 7}, []byte{3, 0x88, 0xC6, 0xFA}},
+			{[]any{0, 0, 0, 0, 0, 0, 0, 0}, 0, []byte{3}},
+			{[]any{0, 1, 2, 3, 4, 5, 6, 7}, 3, []byte{3, 0x88, 0xC6, 0xFA}},
+			// Non-multiple-of-8 inputs round up to a full 8-value bit-packed group when withHeader is true.
+			{[]any{1, 2, 3}, 2, []byte{3, 0x39, 0x00}},
 		}
 
 		for _, data := range testData {
-			res := WriteBitPacked(data.nums, int64(bits.Len64(uint64(data.nums[len(data.nums)-1].(int)))), true)
-			require.Equal(t, string(data.expected), string(res))
+			res := WriteBitPacked(data.nums, data.bitWidth, true)
+			require.Equal(t, data.expected, res)
 		}
 	})
 
@@ -54,7 +56,7 @@ func TestWriteBitPacked(t *testing.T) {
 				for i := range tc.vals {
 					vals[i] = tc.vals[i]
 				}
-				encoded := WriteBitPacked(vals, int64(tc.bitWidth), true)
+				encoded := WriteBitPacked(vals, int32(tc.bitWidth), true)
 				require.Equal(t, vals, decodeInts(t, encoded, tc.bitWidth, uint64(len(vals)), false))
 			})
 		}
@@ -310,7 +312,7 @@ func TestWriteRLE(t *testing.T) {
 
 		for _, tc := range testCases {
 			t.Run(tc.name, func(t *testing.T) {
-				result, err := WriteRLEBitPackedHybridInt32(tc.vals, tc.bitWidths)
+				result, err := WriteRLEBitPackedHybridInt32Chunks([][]int32{tc.vals}, tc.bitWidths)
 				require.NoError(t, err)
 				if len(tc.vals) == 0 {
 					require.Equal(t, 4, len(result))
@@ -424,8 +426,10 @@ func TestWriteLengthOverflow(t *testing.T) {
 			},
 			errMsg: "RLE length",
 		},
-		"rle-hybrid-int32": {
-			write:  func() ([]byte, error) { return WriteRLEBitPackedHybridInt32([]int32{1, 2, 3}, 2) },
+		"rle-hybrid-int32-chunks": {
+			write: func() ([]byte, error) {
+				return WriteRLEBitPackedHybridInt32Chunks([][]int32{{1, 2}, {3}}, 2)
+			},
 			errMsg: "RLE length",
 		},
 	}
@@ -433,6 +437,228 @@ func TestWriteLengthOverflow(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := tc.write()
 			require.ErrorContains(t, err, tc.errMsg)
+		})
+	}
+}
+
+// refWriteRLEInt32 is a standalone flat-slice RLE encoder used as an independent byte-parity reference.
+func refWriteRLEInt32(vals []int32, bitWidth int32) []byte {
+	res := make([]byte, 0)
+	literalStart := 0
+	for i := 0; i < len(vals); {
+		runEnd := i + 1
+		for runEnd < len(vals) && vals[runEnd] == vals[i] {
+			runEnd++
+		}
+		runStart, runLength := i, runEnd-i
+		if runLength >= rleRunThreshold {
+			alignment := (bitPackedGroup - (runStart-literalStart)%bitPackedGroup) % bitPackedGroup
+			if runLength-alignment >= rleRunThreshold {
+				runStart += alignment
+				runLength -= alignment
+				res = refAppendBitPacked(res, vals[literalStart:runStart], bitWidth)
+				res = appendRLERun(res, int64(vals[runStart]), runLength, bitWidth)
+				literalStart = runEnd
+			}
+		}
+		i = runEnd
+	}
+	return refAppendBitPacked(res, vals[literalStart:], bitWidth)
+}
+
+func refAppendBitPacked(dst []byte, vals []int32, bitWidth int32) []byte {
+	if len(vals) == 0 {
+		return dst
+	}
+	paddedLen := (len(vals) + bitPackedGroup - 1) / bitPackedGroup * bitPackedGroup
+	dst = append(dst, WriteUnsignedVarInt(uint64((paddedLen/bitPackedGroup)<<1|1))...)
+	if bitWidth == 0 {
+		return dst
+	}
+	packed := make([]byte, (paddedLen*int(bitWidth)+7)/8)
+	for i, v := range vals {
+		value := uint64(int64(v))
+		for b := range int(bitWidth) {
+			if (value>>b)&1 != 0 {
+				pos := i*int(bitWidth) + b
+				packed[pos/8] |= 1 << (pos % 8)
+			}
+		}
+	}
+	return append(dst, packed...)
+}
+
+func splitInt32Chunks(vals []int32, size int) [][]int32 {
+	var chunks [][]int32
+	for off := 0; off < len(vals); off += size {
+		end := min(off+size, len(vals))
+		chunks = append(chunks, vals[off:end])
+	}
+	return chunks
+}
+
+func TestWriteRLEInt32ChunksMatchesFlat(t *testing.T) {
+	const chunkSize = 4096
+
+	testCases := []struct {
+		name     string
+		bitWidth int32
+		build    func() ([]int32, [][]int32)
+	}{
+		{
+			name:     "empty",
+			bitWidth: 2,
+			build: func() ([]int32, [][]int32) {
+				return nil, nil
+			},
+		},
+		{
+			name:     "empty_chunks_interleaved",
+			bitWidth: 3,
+			build: func() ([]int32, [][]int32) {
+				flat := []int32{0, 1, 2, 3, 4, 5, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7}
+				return flat, [][]int32{nil, {}, flat[:5], {}, flat[5:10], nil, flat[10:], {}}
+			},
+		},
+		{
+			name:     "zero_bit_width_crossing_4096",
+			bitWidth: 0,
+			build: func() ([]int32, [][]int32) {
+				flat := make([]int32, chunkSize+5)
+				return flat, splitInt32Chunks(flat, chunkSize)
+			},
+		},
+		{
+			name:     "run_crossing_4096_boundary",
+			bitWidth: 2,
+			build: func() ([]int32, [][]int32) {
+				flat := make([]int32, chunkSize*2+17)
+				for i := range flat {
+					flat[i] = int32(i % 4)
+				}
+				// Place an RLE run starting at 4092 and ending at 4108 (crossing 4096).
+				for i := chunkSize - 4; i < chunkSize+12; i++ {
+					flat[i] = 3
+				}
+				return flat, splitInt32Chunks(flat, chunkSize)
+			},
+		},
+		{
+			name:     "literal_group_and_alignment_crossing_4096",
+			bitWidth: 4,
+			build: func() ([]int32, [][]int32) {
+				flat := make([]int32, chunkSize+40)
+				// Fill with a long run up to 4093 so a literal group straddles 4096,
+				// followed by an aligned run starting at 4101.
+				for i := 0; i < chunkSize-3; i++ {
+					flat[i] = 1
+				}
+				for i := chunkSize - 3; i < chunkSize+2; i++ {
+					flat[i] = int32((i - (chunkSize - 3)) + 2)
+				}
+				for i := chunkSize + 2; i < chunkSize+16; i++ {
+					flat[i] = 9
+				}
+				for i := chunkSize + 16; i < len(flat); i++ {
+					flat[i] = int32(i % 15)
+				}
+				return flat, splitInt32Chunks(flat, chunkSize)
+			},
+		},
+		{
+			name:     "multi_chunk_single_run",
+			bitWidth: 1,
+			build: func() ([]int32, [][]int32) {
+				flat := make([]int32, chunkSize*3+7)
+				for i := range flat {
+					flat[i] = 1
+				}
+				return flat, splitInt32Chunks(flat, chunkSize)
+			},
+		},
+		{
+			name:     "short_run_crossing_4096_stays_literal",
+			bitWidth: 5,
+			build: func() ([]int32, [][]int32) {
+				flat := make([]int32, chunkSize+10)
+				for i := range flat {
+					flat[i] = int32(i % 31)
+				}
+				// 7 identical values across 4096 (< rleRunThreshold).
+				for i := chunkSize - 3; i < chunkSize+4; i++ {
+					flat[i] = 29
+				}
+				return flat, splitInt32Chunks(flat, chunkSize)
+			},
+		},
+		{
+			name:     "mid_chunk_slice_offsets_and_32bit_values",
+			bitWidth: 32,
+			build: func() ([]int32, [][]int32) {
+				flat := make([]int32, 30)
+				for i := range flat {
+					flat[i] = int32(1<<30) + int32(i)
+				}
+				for i := 10; i < 21; i++ {
+					flat[i] = int32(1<<31 - 1)
+				}
+				return flat, [][]int32{flat[:3], flat[3:14], flat[14:19], flat[19:]}
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			flat, chunks := tc.build()
+			want := refWriteRLEInt32(flat, tc.bitWidth)
+			got := WriteRLEInt32Chunks(chunks, tc.bitWidth)
+			require.Equal(t, want, got)
+			require.Equal(t, want, WriteRLEInt32(flat, tc.bitWidth))
+			if len(flat) > 0 {
+				expectedDecoded := make([]any, len(flat))
+				for i, v := range flat {
+					expectedDecoded[i] = int64(v)
+				}
+				require.Equal(t, expectedDecoded, decodeInts(t, got, uint64(tc.bitWidth), uint64(len(flat)), false))
+			}
+
+			wantHybrid, err := prependRLELength(want)
+			require.NoError(t, err)
+			gotHybrid, err := WriteRLEBitPackedHybridInt32Chunks(chunks, tc.bitWidth)
+			require.NoError(t, err)
+			require.Equal(t, wantHybrid, gotHybrid)
+		})
+	}
+}
+
+func TestWriteRLEInt32ChunksRandomizedBoundaries(t *testing.T) {
+	random := rand.New(rand.NewSource(42))
+	for _, bw := range []int32{1, 2, 3, 7, 8, 9, 16, 31} {
+		t.Run(fmt.Sprintf("bw_%d", bw), func(t *testing.T) {
+			maxVal := int32(1<<min(bw, 15)) - 1
+			vals := make([]int32, 0, 9000)
+			for len(vals) < 8500 {
+				if random.Intn(2) == 0 {
+					v := int32(random.Intn(int(maxVal) + 1))
+					vals = appendRepeatedInt32(vals, v, 1+random.Intn(25))
+				} else {
+					for range 1 + random.Intn(20) {
+						vals = append(vals, int32(random.Intn(int(maxVal)+1)))
+					}
+				}
+			}
+
+			want := refWriteRLEInt32(vals, bw)
+			require.Equal(t, want, WriteRLEInt32(vals, bw))
+			expectedDecoded := make([]any, len(vals))
+			for i, v := range vals {
+				expectedDecoded[i] = int64(v)
+			}
+			for _, chunkSize := range []int{1, 7, 8, 13, 4096} {
+				got := WriteRLEInt32Chunks(splitInt32Chunks(vals, chunkSize), bw)
+				require.Equal(t, want, got, "chunkSize=%d", chunkSize)
+				require.Equal(t, expectedDecoded, decodeInts(t, got, uint64(bw), uint64(len(vals)), false), "chunkSize=%d", chunkSize)
+			}
 		})
 	}
 }

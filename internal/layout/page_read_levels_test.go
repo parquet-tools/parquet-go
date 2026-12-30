@@ -296,7 +296,7 @@ func TestGetRLDLFromRawDataComplexScenarios(t *testing.T) {
 	require.NoError(t, schemaHandlerErr)
 
 	levels := func(vals []int32) []byte {
-		buf, err := encoding.WriteRLEBitPackedHybridInt32(vals, 1)
+		buf, err := encoding.WriteRLEBitPackedHybridInt32Chunks([][]int32{vals}, 1)
 		require.NoError(t, err)
 		return buf
 	}

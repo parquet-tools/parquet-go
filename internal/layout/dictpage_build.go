@@ -10,37 +10,31 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/encoding"
 )
 
-func tableToPlainFallback(table *Table, start int, opt PageWriteOption) ([]*Page, int64, error) {
-	plainTable := *table
-	plainTable.Values = table.Values[start:]
-	plainTable.DefinitionLevels = table.DefinitionLevels[start:]
-	plainTable.RepetitionLevels = table.RepetitionLevels[start:]
-	plainInfo := *table.Info
+func bufferToPlainFallback(buf *TableBuffer, start int, opt PageWriteOption) ([]*Page, int64, error) {
+	plainBuf := *buf
+	plainInfo := *buf.Info
 	plainInfo.Encoding = format.Encoding_PLAIN
-	plainTable.Info = &plainInfo
-	return TableToDataPagesWithOption(&plainTable, opt)
+	plainBuf.Info = &plainInfo
+	return buildPlainDataPages(&plainBuf, start, opt)
 }
 
-// checkNilAtMaxDL returns an error if a nil value appears where definition levels indicate a present value.
-func checkNilAtMaxDL(se *format.SchemaElement, table *Table, idx int) error {
-	if table.DefinitionLevels[idx] != table.MaxDefinitionLevel {
-		return nil
-	}
+// checkNilAtMaxDL returns the error for a nil value where definition levels indicate a present value.
+func checkNilAtMaxDL(se *format.SchemaElement, idx int) error {
 	if se.GetRepetitionType() == format.FieldRepetitionType_REQUIRED {
 		return fmt.Errorf("nil value encountered for REQUIRED field at index %d", idx)
 	}
 	return fmt.Errorf("nil value encountered at max definition level at index %d", idx)
 }
 
-// TableToDictDataPagesWithOption converts a table to dictionary-encoded data pages using the provided options.
-func TableToDictDataPagesWithOption(dictRec *DictRecType, table *Table, opt PageWriteOption) ([]*Page, int64, error) {
+// TableBufferToDictDataPagesWithOption converts a chunked TableBuffer to dictionary-encoded data pages.
+func TableBufferToDictDataPagesWithOption(dictRec *DictRecType, buf *TableBuffer, opt PageWriteOption) ([]*Page, int64, error) {
 	var totSize int64 = 0
-	totalLn := len(table.Values)
+	totalLn := buf.Len()
 	if totalLn == 0 {
 		return []*Page{}, 0, nil
 	}
 	if dictRec.full {
-		pages, size, err := tableToPlainFallback(table, 0, opt)
+		pages, size, err := bufferToPlainFallback(buf, 0, opt)
 		if err != nil {
 			return nil, 0, fmt.Errorf("build plain fallback pages: %w", err)
 		}
@@ -49,7 +43,7 @@ func TableToDictDataPagesWithOption(dictRec *DictRecType, table *Table, opt Page
 	res := make([]*Page, 0)
 	i := 0
 
-	pT, cT, logT, omitStats := table.Schema.Type, table.Schema.ConvertedType, table.Schema.LogicalType, table.Info.OmitStats
+	pT, cT, logT, omitStats := buf.Schema.Type, buf.Schema.ConvertedType, buf.Schema.LogicalType, buf.Info.OmitStats
 
 	for i < totalLn {
 		funcTable, err := common.FindFuncTable(pT, cT, logT)
@@ -58,13 +52,13 @@ func TableToDictDataPagesWithOption(dictRec *DictRecType, table *Table, opt Page
 		}
 
 		dictLength, dictSize := len(dictRec.DictSlice), dictRec.size
-		scan, err := scanDictPageValues(table, dictRec, i, opt.PageSize, omitStats, funcTable)
+		scan, err := scanDictPageValues(buf, dictRec, i, opt.PageSize, omitStats, funcTable)
 		if err != nil {
 			return nil, 0, fmt.Errorf("scan dict page values at %d: %w", i, err)
 		}
 		if scan.dictionaryFull {
 			dictRec.rollback(dictLength, dictSize)
-			plainPages, plainSize, plainErr := tableToPlainFallback(table, i, opt)
+			plainPages, plainSize, plainErr := bufferToPlainFallback(buf, i, opt)
 			if plainErr != nil {
 				return nil, 0, fmt.Errorf("build plain fallback pages at %d: %w", i, plainErr)
 			}
@@ -73,39 +67,30 @@ func TableToDictDataPagesWithOption(dictRec *DictRecType, table *Table, opt Page
 			break
 		}
 
+		slice := pageSlice{buf: buf, start: i, end: scan.endIdx}
+		if _, err := encoding.Int32Length(slice.len(), "page header value count"); err != nil {
+			return nil, 0, err
+		}
+
 		page := NewDataPage()
 		page.PageSize = opt.PageSize
-		page.Header.DataPageHeader.NumValues = scan.numValues
-		page.Header.Type = format.PageType_DATA_PAGE
 
-		page.DataTable = new(Table)
-		page.DataTable.RepetitionType = table.RepetitionType
-		page.DataTable.Path = table.Path
-		page.DataTable.MaxDefinitionLevel = table.MaxDefinitionLevel
-		page.DataTable.MaxRepetitionLevel = table.MaxRepetitionLevel
-		page.DataTable.DefinitionLevels = table.DefinitionLevels[i:scan.endIdx]
-		page.DataTable.RepetitionLevels = table.RepetitionLevels[i:scan.endIdx]
-
-		// Values in DataTable of a DictPage is nil for optimization.
-		// page.DataTable.Values = values
-
-		// A dictionary page leaves DataTable.Values nil, so measure the table's values; one
-		// function applies the plain page's rules, so statistics ignore the encoding.
-		pageValues := table.Values[i:scan.endIdx]
 		setPageStats(page, pageStats{
-			values:      pageValues,
-			defLevels:   table.DefinitionLevels[i:scan.endIdx],
-			maxDefLevel: table.MaxDefinitionLevel,
-			minVal:      scan.minVal,
-			maxVal:      scan.maxVal,
-			nullCount:   scan.nullCount,
-		}, omitStats, table.Schema)
-		page.Schema = table.Schema
+			slice:     slice,
+			minVal:    scan.minVal,
+			maxVal:    scan.maxVal,
+			nullCount: scan.nullCount,
+		}, omitStats, buf.Schema)
+		page.Schema = buf.Schema
 		page.CompressType = opt.CompressType
-		page.Path = table.Path
-		page.Info = table.Info
+		page.Path = buf.Path
+		page.Info = buf.Info
 
-		page.computeLevelHistograms(pageValues)
+		page.computeLevelHistograms(slice)
+
+		if err = page.encodeDictLevels(slice, opt.DataPageVersion); err != nil {
+			return nil, 0, fmt.Errorf("encode dict page levels: %w", err)
+		}
 
 		bitWidth := int32(0)
 		if len(dictRec.DictSlice) > 1 {
@@ -123,6 +108,44 @@ func TableToDictDataPagesWithOption(dictRec *DictRecType, table *Table, opt Page
 	return res, totSize, nil
 }
 
+// encodeDictLevels encodes and caches definition/repetition levels once, because they do not depend
+// on the row group's final dictionary bit width. Callers must have already populated page.NumRows.
+func (page *Page) encodeDictLevels(slice pageSlice, dataPageVersion int32) error {
+	page.dictNumValues = slice.len()
+	page.dictDefLevelBuf = nil
+	page.dictRepLevelBuf = nil
+
+	if slice.buf == nil {
+		return nil
+	}
+
+	var err error
+	if slice.buf.MaxDefinitionLevel > 0 {
+		bw := int32(bits.Len32(uint32(slice.buf.MaxDefinitionLevel)))
+		if dataPageVersion == 2 {
+			page.dictDefLevelBuf = encoding.WriteRLEInt32Chunks(slice.levelChunks(false), bw)
+		} else {
+			page.dictDefLevelBuf, err = encoding.WriteRLEBitPackedHybridInt32Chunks(slice.levelChunks(false), bw)
+			if err != nil {
+				return fmt.Errorf("encode definition levels: %w", err)
+			}
+		}
+	}
+
+	if slice.buf.MaxRepetitionLevel > 0 {
+		bw := int32(bits.Len32(uint32(slice.buf.MaxRepetitionLevel)))
+		if dataPageVersion == 2 {
+			page.dictRepLevelBuf = encoding.WriteRLEInt32Chunks(slice.levelChunks(true), bw)
+		} else {
+			page.dictRepLevelBuf, err = encoding.WriteRLEBitPackedHybridInt32Chunks(slice.levelChunks(true), bw)
+			if err != nil {
+				return fmt.Errorf("encode repetition levels: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
 // FinalizeDictDataPagesWithOption rewrites buffered pages with bitWidth.
 func FinalizeDictDataPagesWithOption(pages []*Page, bitWidth int32, opt PageWriteOption) error {
 	for i, page := range pages {
@@ -133,7 +156,8 @@ func FinalizeDictDataPagesWithOption(pages []*Page, bitWidth int32, opt PageWrit
 			return fmt.Errorf("finalize dict data page %d: %w", i, err)
 		}
 		page.dictionaryIndices = nil
-		page.DataTable = nil
+		page.dictDefLevelBuf = nil
+		page.dictRepLevelBuf = nil
 	}
 	return nil
 }
@@ -157,33 +181,10 @@ func (page *Page) dictDataPageCompress(compressType format.CompressionCodec, bit
 	valuesRawBuf := []byte{byte(bitWidth)}
 	valuesRawBuf = append(valuesRawBuf, encoding.WriteRLEInt32(values, bitWidth)...)
 
-	var definitionLevelBuf []byte
-	var err error
-	if page.DataTable.MaxDefinitionLevel > 0 {
-		definitionLevelBuf, err = encoding.WriteRLEBitPackedHybridInt32(
-			page.DataTable.DefinitionLevels,
-			int32(bits.Len32(uint32(page.DataTable.MaxDefinitionLevel))),
-		)
-		if err != nil {
-			return nil, fmt.Errorf("encode definition levels: %w", err)
-		}
-	}
-
-	var repetitionLevelBuf []byte
-	if page.DataTable.MaxRepetitionLevel > 0 {
-		repetitionLevelBuf, err = encoding.WriteRLEBitPackedHybridInt32(
-			page.DataTable.RepetitionLevels,
-			int32(bits.Len32(uint32(page.DataTable.MaxRepetitionLevel))),
-		)
-		if err != nil {
-			return nil, fmt.Errorf("encode repetition levels: %w", err)
-		}
-	}
-
 	// dataBuf = repetitionBuf + definitionBuf + valuesRawBuf
-	var dataBuf []byte
-	dataBuf = append(dataBuf, repetitionLevelBuf...)
-	dataBuf = append(dataBuf, definitionLevelBuf...)
+	dataBuf := make([]byte, 0, len(page.dictRepLevelBuf)+len(page.dictDefLevelBuf)+len(valuesRawBuf))
+	dataBuf = append(dataBuf, page.dictRepLevelBuf...)
+	dataBuf = append(dataBuf, page.dictDefLevelBuf...)
 	dataBuf = append(dataBuf, valuesRawBuf...)
 
 	dataEncodeBuf, err := resolveCompressor(c).Compress(dataBuf, compressType)
@@ -197,7 +198,7 @@ func (page *Page) dictDataPageCompress(compressType format.CompressionCodec, bit
 	page.Header.CompressedPageSize = h.narrow(len(dataEncodeBuf), "compressed page size")
 	page.Header.UncompressedPageSize = h.narrow(len(dataBuf), "uncompressed page size")
 	page.Header.DataPageHeader = format.NewDataPageHeader()
-	page.Header.DataPageHeader.NumValues = h.narrow(len(page.DataTable.DefinitionLevels), "value count")
+	page.Header.DataPageHeader.NumValues = h.narrow(page.dictNumValues, "value count")
 	page.Header.DataPageHeader.DefinitionLevelEncoding = format.Encoding_RLE
 	page.Header.DataPageHeader.RepetitionLevelEncoding = format.Encoding_RLE
 	page.Header.DataPageHeader.Encoding = format.Encoding_RLE_DICTIONARY
@@ -216,29 +217,9 @@ func (page *Page) dictDataPageCompress(compressType format.CompressionCodec, bit
 func (page *Page) dictDataPageV2Compress(compressType format.CompressionCodec, bitWidth int32, values []int32, c *compress.Compressor) ([]byte, []byte, []byte, error) {
 	valuesRawBuf := append([]byte{byte(bitWidth)}, encoding.WriteRLEInt32(values, bitWidth)...)
 
-	var definitionLevelBuf []byte
-	if page.DataTable.MaxDefinitionLevel > 0 {
-		definitionLevelBuf = encoding.WriteRLEInt32(
-			page.DataTable.DefinitionLevels,
-			int32(bits.Len32(uint32(page.DataTable.MaxDefinitionLevel))),
-		)
-	}
-
-	var repetitionLevelBuf []byte
-	var numRows int32
-	if page.DataTable.MaxRepetitionLevel > 0 {
-		repetitionLevelBuf = encoding.WriteRLEInt32(
-			page.DataTable.RepetitionLevels,
-			int32(bits.Len32(uint32(page.DataTable.MaxRepetitionLevel))),
-		)
-		for _, level := range page.DataTable.RepetitionLevels {
-			if level == 0 {
-				numRows++
-			}
-		}
-	} else {
-		numRows = int32(len(page.DataTable.DefinitionLevels))
-	}
+	definitionLevelBuf := page.dictDefLevelBuf
+	repetitionLevelBuf := page.dictRepLevelBuf
+	numRows := int32(page.NumRows)
 
 	compressedValues, err := resolveCompressor(c).Compress(valuesRawBuf, compressType)
 	if err != nil {
@@ -256,8 +237,8 @@ func (page *Page) dictDataPageV2Compress(compressType format.CompressionCodec, b
 	page.Header.CompressedPageSize = h.narrow(len(repetitionLevelBuf)+len(definitionLevelBuf)+len(compressedValues), "compressed page size")
 	page.Header.UncompressedPageSize = h.narrow(len(repetitionLevelBuf)+len(definitionLevelBuf)+len(valuesRawBuf), "uncompressed page size")
 	page.Header.DataPageHeaderV2 = format.NewDataPageHeaderV2()
-	page.Header.DataPageHeaderV2.NumValues = h.narrow(len(page.DataTable.DefinitionLevels), "value count")
-	page.Header.DataPageHeaderV2.NumNulls = int32(len(page.DataTable.DefinitionLevels) - len(values))
+	page.Header.DataPageHeaderV2.NumValues = h.narrow(page.dictNumValues, "value count")
+	page.Header.DataPageHeaderV2.NumNulls = int32(page.dictNumValues - len(values))
 	page.Header.DataPageHeaderV2.NumRows = numRows
 	page.Header.DataPageHeaderV2.Encoding = format.Encoding_RLE_DICTIONARY
 	page.Header.DataPageHeaderV2.DefinitionLevelsByteLength = h.narrow(len(definitionLevelBuf), "definition levels byte length")

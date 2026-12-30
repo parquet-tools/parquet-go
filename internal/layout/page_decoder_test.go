@@ -328,7 +328,7 @@ func TestPageDecoderV1LevelEncodings(t *testing.T) {
 		if enc == format.Encoding_BIT_PACKED {
 			return packLevelsMSB(levels, 2)
 		}
-		b, err := encoding.WriteRLEBitPackedHybridInt32(levels, 2)
+		b, err := encoding.WriteRLEBitPackedHybridInt32Chunks([][]int32{levels}, 2)
 		require.NoError(t, err)
 		return b
 	}

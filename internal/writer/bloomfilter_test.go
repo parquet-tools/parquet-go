@@ -159,16 +159,22 @@ func TestSerializeBloomFilters(t *testing.T) {
 	})
 }
 
+func newBloomTestBuffer(typ *format.Type, vals ...any) *layout.TableBuffer {
+	buf := layout.NewEmptyTableBuffer()
+	buf.Schema = &format.SchemaElement{Type: typ}
+	for _, v := range vals {
+		buf.Append(v, 0, 0)
+	}
+	return buf
+}
+
 func TestInsertBloomValues(t *testing.T) {
 	t.Run("missing_path_is_noop", func(t *testing.T) {
 		pw := &ParquetWriter{
 			bloomFilters: map[int]*bloomfilter.Filter{},
 		}
 		typ := format.Type_INT64
-		table := &layout.Table{
-			Schema: &format.SchemaElement{Type: &typ},
-			Values: []any{int64(1), int64(2)},
-		}
+		table := newBloomTestBuffer(&typ, int64(1), int64(2))
 		// Should not panic
 		pw.insertBloomValues(5, table)
 	})
@@ -178,10 +184,7 @@ func TestInsertBloomValues(t *testing.T) {
 		pw := &ParquetWriter{
 			bloomFilters: map[int]*bloomfilter.Filter{0: bf},
 		}
-		table := &layout.Table{
-			Schema: &format.SchemaElement{Type: nil},
-			Values: []any{int64(1)},
-		}
+		table := newBloomTestBuffer(nil, int64(1))
 		// Should not panic or insert anything
 		pw.insertBloomValues(0, table)
 		// The filter should still be empty (no inserts)
@@ -196,10 +199,7 @@ func TestInsertBloomValues(t *testing.T) {
 			bloomFilters: map[int]*bloomfilter.Filter{0: bf},
 		}
 		typ := format.Type_INT64
-		table := &layout.Table{
-			Schema: &format.SchemaElement{Type: &typ},
-			Values: []any{int64(10), int64(20), int64(30)},
-		}
+		table := newBloomTestBuffer(&typ, int64(10), int64(20), int64(30))
 		pw.insertBloomValues(0, table)
 
 		for _, v := range []int64{10, 20, 30} {
@@ -215,10 +215,7 @@ func TestInsertBloomValues(t *testing.T) {
 			bloomFilters: map[int]*bloomfilter.Filter{0: bf},
 		}
 		typ := format.Type_INT64
-		table := &layout.Table{
-			Schema: &format.SchemaElement{Type: &typ},
-			Values: []any{int64(99), nil, int64(88)},
-		}
+		table := newBloomTestBuffer(&typ, int64(99), nil, int64(88))
 		pw.insertBloomValues(0, table)
 
 		// Non-nil values should be found

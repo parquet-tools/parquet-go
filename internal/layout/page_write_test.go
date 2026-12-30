@@ -2,11 +2,14 @@ package layout
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"testing"
 
+	"github.com/apache/thrift/lib/go/thrift"
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet-go/format"
@@ -15,6 +18,14 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/encoding"
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
+
+func geoPageSlice(values []any, defLevels []int32, maxDL int32) pageSlice {
+	return tablePageSlice(&Table{
+		Values:             values,
+		DefinitionLevels:   defLevels,
+		MaxDefinitionLevel: maxDL,
+	})
+}
 
 func TestDataPageCompressWithStatistics(t *testing.T) {
 	page := NewDataPage()
@@ -28,16 +39,15 @@ func TestDataPageCompressWithStatistics(t *testing.T) {
 	nullCount := int64(1)
 	page.NullCount = &nullCount
 
-	// Set up a data table with BYTE_ARRAY type to test the statistics handling
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:             []any{"hello", "world"},
 		DefinitionLevels:   []int32{1, 1},
 		RepetitionLevels:   []int32{0, 0},
 		MaxDefinitionLevel: 1,
 		MaxRepetitionLevel: 0,
-	}
+	})
 
-	data, err := page.dataPageCompress(format.CompressionCodec_SNAPPY, nil)
+	data, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_SNAPPY, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, data)
 
@@ -131,13 +141,13 @@ func TestGeospatialFields_SkipMinMaxStatistics(t *testing.T) {
 				nullCount := int64(0)
 				page.NullCount = &nullCount
 
-				page.DataTable = &Table{
+				slice := tablePageSlice(&Table{
 					Values:             []any{string(wkbPoint)},
 					DefinitionLevels:   []int32{1},
 					RepetitionLevels:   []int32{0},
 					MaxDefinitionLevel: 1,
 					MaxRepetitionLevel: 0,
-				}
+				})
 
 				// Add geospatial statistics if it's a geospatial type
 				if tt.logicalType != nil && (tt.logicalType.IsSetGEOMETRY() || tt.logicalType.IsSetGEOGRAPHY()) {
@@ -145,7 +155,7 @@ func TestGeospatialFields_SkipMinMaxStatistics(t *testing.T) {
 					page.GeospatialTypes = []int32{1} // WKB Point type
 				}
 
-				data, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+				data, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 				require.NoError(t, err)
 				require.NotEmpty(t, data)
 
@@ -202,13 +212,13 @@ func TestGeospatialFields_SkipMinMaxStatistics(t *testing.T) {
 				nullCount := int64(0)
 				page.NullCount = &nullCount
 
-				page.DataTable = &Table{
+				slice := tablePageSlice(&Table{
 					Values:             []any{string(wkbPoint)},
 					DefinitionLevels:   []int32{1},
 					RepetitionLevels:   []int32{0},
 					MaxDefinitionLevel: 1,
 					MaxRepetitionLevel: 0,
-				}
+				})
 
 				// Add geospatial statistics if it's a geospatial type
 				if tt.logicalType != nil && (tt.logicalType.IsSetGEOMETRY() || tt.logicalType.IsSetGEOGRAPHY()) {
@@ -216,7 +226,7 @@ func TestGeospatialFields_SkipMinMaxStatistics(t *testing.T) {
 					page.GeospatialTypes = []int32{1} // WKB Point type
 				}
 
-				_, _, data, err := page.dataPageV2Compress(format.CompressionCodec_UNCOMPRESSED, nil)
+				_, _, data, err := page.dataPageV2Compress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 				require.NoError(t, err)
 				require.NotEmpty(t, data)
 
@@ -266,16 +276,15 @@ func TestDataPageV2CompressWithComplexData(t *testing.T) {
 	nullCount := int64(2)
 	page.NullCount = &nullCount
 
-	// Set up a data table with repetition levels
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:             []any{int64(100), int64(150), int64(75), int64(200)},
 		DefinitionLevels:   []int32{1, 1, 0, 1}, // One null value
 		RepetitionLevels:   []int32{0, 1, 0, 1}, // Some repetition
 		MaxDefinitionLevel: 1,
 		MaxRepetitionLevel: 1,
-	}
+	})
 
-	_, _, data, err := page.dataPageV2Compress(format.CompressionCodec_GZIP, nil)
+	_, _, data, err := page.dataPageV2Compress(slice, slice.len(), format.CompressionCodec_GZIP, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, data)
 
@@ -293,14 +302,13 @@ func TestPageDataPageCompress(t *testing.T) {
 	}
 	page.Info = &schema.Tag{}
 
-	// Set up a data table
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:           []any{int32(1), int32(2)},
 		DefinitionLevels: []int32{0, 0},
 		RepetitionLevels: []int32{0, 0},
-	}
+	})
 
-	data, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	data, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, data)
 }
@@ -313,14 +321,13 @@ func TestPageDataPageV2Compress(t *testing.T) {
 	}
 	page.Info = &schema.Tag{}
 
-	// Set up a data table
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:           []any{int32(1), int32(2)},
 		DefinitionLevels: []int32{0, 0},
 		RepetitionLevels: []int32{0, 0},
-	}
+	})
 
-	_, _, data, err := page.dataPageV2Compress(format.CompressionCodec_UNCOMPRESSED, nil)
+	_, _, data, err := page.dataPageV2Compress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, data)
 }
@@ -565,8 +572,23 @@ func assertRowAligned(t *testing.T, pages []*Page, wantRows int) {
 	t.Helper()
 	var totalRows int64
 	for _, page := range pages {
-		require.NotEmpty(t, page.DataTable.RepetitionLevels)
-		require.Zero(t, page.DataTable.RepetitionLevels[0])
+		tr := thrift.NewTBufferedTransport(thrift.NewStreamTransportR(bytes.NewReader(page.RawData)), len(page.RawData))
+		hdr, err := ReadPageHeader(context.Background(), tr)
+		require.NoError(t, err)
+		body := make([]byte, hdr.CompressedPageSize)
+		_, err = io.ReadFull(tr, body)
+		require.NoError(t, err)
+		var dec *encoding.IntDecoder
+		if hdr.Type == format.PageType_DATA_PAGE_V2 {
+			repBytes := body[:hdr.DataPageHeaderV2.RepetitionLevelsByteLength]
+			dec, err = encoding.NewIntDecoder(bytes.NewReader(repBytes), 1, uint64(hdr.DataPageHeaderV2.NumValues), true, false)
+		} else {
+			dec, err = encoding.NewIntDecoder(bytes.NewReader(body), 1, uint64(hdr.DataPageHeader.NumValues), true, true)
+		}
+		require.NoError(t, err)
+		firstRL, err := dec.Next()
+		require.NoError(t, err)
+		require.Zero(t, firstRL)
 		require.GreaterOrEqual(t, page.NumRows, int64(1))
 		totalRows += page.NumRows
 	}
@@ -662,7 +684,7 @@ func TestTableToDataPagesComplexScenarios(t *testing.T) {
 				// Verify page properties
 				for _, page := range pages {
 					require.NotNil(t, page.Schema)
-					require.NotNil(t, page.DataTable)
+					require.Nil(t, page.DataTable)
 					require.NotNil(t, page.RawData)
 				}
 			}
@@ -955,7 +977,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{1}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		require.False(t, boundsUnknown)
@@ -989,7 +1011,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{1, 1, 1}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		require.False(t, boundsUnknown)
@@ -1016,7 +1038,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{0, 1, 0} // Only middle value is non-null
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		require.False(t, boundsUnknown)
@@ -1034,7 +1056,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{1}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		require.False(t, boundsUnknown)
@@ -1051,7 +1073,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		require.Nil(t, bbox)
@@ -1066,7 +1088,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{0, 0} // All null
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		require.Nil(t, bbox)
@@ -1083,7 +1105,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{1, 1}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		// An unreadable value leaves no bounding box, which would skip matching rows;
@@ -1106,7 +1128,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{1, 1}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		require.NotNil(t, bbox)
@@ -1126,7 +1148,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{1, 1}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 
 		require.Nil(t, boundingBox(stats.Bounds))
 		require.True(t, stats.BoundsUnknown)
@@ -1148,7 +1170,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{1, 1}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 
 		require.Nil(t, boundingBox(stats.Bounds))
 		require.True(t, stats.BoundsUnknown)
@@ -1161,7 +1183,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{1, 1, 1}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		require.Nil(t, bbox)
@@ -1172,25 +1194,23 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		require.True(t, stats.TypesUnknown)
 	})
 
-	t.Run("definition_levels_shorter_than_values", func(t *testing.T) {
+	t.Run("required_no_definition_levels", func(t *testing.T) {
 		wkb1 := []byte{0x1, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0xf0, 0x3f, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x40}
 		wkb2 := []byte{0x1, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x8, 0x40, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x10, 0x40}
 
 		values := []any{string(wkb1), string(wkb2)}
-		definitionLevels := []int32{1} // Shorter than values
-		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		// REQUIRED columns omit definition levels (dls == nil), so every non-nil value is measured.
+		stats := computePageGeospatialStatistics(geoPageSlice(values, nil, 0), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
-		// Should process both values: first one checks definition level, second one has no definition level so gets processed
 		require.False(t, boundsUnknown)
 		require.NotNil(t, bbox)
 		require.Equal(t, 1.0, bbox.Xmin)
-		require.Equal(t, 3.0, bbox.Xmax) // From second point
+		require.Equal(t, 3.0, bbox.Xmax)
 		require.Equal(t, 2.0, bbox.Ymin)
-		require.Equal(t, 4.0, bbox.Ymax)       // From second point
-		require.Equal(t, []int32{1}, geoTypes) // Both are points
+		require.Equal(t, 4.0, bbox.Ymax)
+		require.Equal(t, []int32{1}, geoTypes)
 	})
 
 	t.Run("duplicate_geometry_types", func(t *testing.T) {
@@ -1203,7 +1223,7 @@ func TestComputePageGeospatialStatistics(t *testing.T) {
 		definitionLevels := []int32{1, 1, 1}
 		maxDefinitionLevel := int32(1)
 
-		stats := computePageGeospatialStatistics(values, definitionLevels, maxDefinitionLevel, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, definitionLevels, maxDefinitionLevel), true)
 		bbox, geoTypes, boundsUnknown := boundingBox(stats.Bounds), stats.Types, stats.BoundsUnknown
 
 		require.False(t, boundsUnknown)
@@ -1346,15 +1366,15 @@ func TestDataPageCompress_ZeroLevels(t *testing.T) {
 	nullCount := int64(0)
 	page.NullCount = &nullCount
 
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:             []any{int32(1), int32(50), int32(100)},
 		DefinitionLevels:   []int32{0, 0, 0},
 		RepetitionLevels:   []int32{0, 0, 0},
 		MaxDefinitionLevel: 0,
 		MaxRepetitionLevel: 0,
-	}
+	})
 
-	data, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	data, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, data)
 
@@ -1511,11 +1531,7 @@ func TestComputeLevelHistograms(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			var values []any
-			if tt.page.DataTable != nil {
-				values = tt.page.DataTable.Values
-			}
-			tt.page.computeLevelHistograms(values)
+			tt.page.computeLevelHistograms(tablePageSlice(tt.page.DataTable))
 			require.Equal(t, tt.wantDefHist, tt.page.DefinitionLevelHistogram)
 			require.Equal(t, tt.wantRepHist, tt.page.RepetitionLevelHistogram)
 			require.Equal(t, tt.wantNumRows, tt.page.NumRows)
@@ -1538,15 +1554,15 @@ func TestDataPageCompress_OmitStats(t *testing.T) {
 	page.Info = &schema.Tag{}
 	page.Info.OmitStats = true
 
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:             []any{int32(10), int32(20)},
 		DefinitionLevels:   []int32{1, 1},
 		RepetitionLevels:   []int32{0, 0},
 		MaxDefinitionLevel: 1,
 		MaxRepetitionLevel: 0,
-	}
+	})
 
-	data, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	data, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, data)
 
@@ -1573,11 +1589,10 @@ func TestDataPageCompress_ReturnsCompressedData(t *testing.T) {
 	}
 
 	page := NewDataPage()
-	page.DataTable = table
 	page.Schema = table.Schema
 	page.Info = &schema.Tag{}
 
-	compressedData, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	compressedData, err := page.dataPageCompress(tablePageSlice(table), len(table.Values), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, compressedData)
 
@@ -1602,11 +1617,10 @@ func TestDataPageV2Compress_ReturnsCompressedBuffers(t *testing.T) {
 	}
 
 	page := NewDataPage()
-	page.DataTable = table
 	page.Schema = table.Schema
 	page.Info = &schema.Tag{}
 
-	repLevels, defLevels, compressedValues, err := page.dataPageV2Compress(format.CompressionCodec_UNCOMPRESSED, nil)
+	repLevels, defLevels, compressedValues, err := page.dataPageV2Compress(tablePageSlice(table), len(table.Values), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, compressedValues)
 	_ = repLevels
@@ -1634,11 +1648,10 @@ func TestDataPageV2Compress_SkipsCompressionWhenNoGain(t *testing.T) {
 	}
 
 	page := NewDataPage()
-	page.DataTable = table
 	page.Schema = table.Schema
 	page.Info = &schema.Tag{}
 
-	_, _, _, err := page.dataPageV2Compress(format.CompressionCodec_SNAPPY, nil)
+	_, _, _, err := page.dataPageV2Compress(tablePageSlice(table), len(table.Values), format.CompressionCodec_SNAPPY, nil)
 	require.NoError(t, err)
 
 	// With only 3 small INT32 values, Snappy compression won't reduce size.
@@ -1869,7 +1882,7 @@ func TestTableToDataPagesWithOption_ErrorPaths(t *testing.T) {
 		}
 		funcTable, err := common.FindFuncTable(table.Schema.Type, nil, nil)
 		require.NoError(t, err)
-		res, err := scanPageValues(table, 0, 1024, false, funcTable)
+		res, err := scanPageValues(tableToBuffer(table), 0, 1024, false, funcTable)
 		require.NoError(t, err)
 		require.Equal(t, int32(10), res.minVal)
 		require.Equal(t, int32(20), res.maxVal)
@@ -1882,13 +1895,13 @@ func TestDataPageCompress_RequiredNilError(t *testing.T) {
 	page.Schema = &format.SchemaElement{
 		RepetitionType: common.ToPtr(format.FieldRepetitionType_REQUIRED),
 	}
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:             []any{nil},
 		DefinitionLevels:   []int32{0},
 		MaxDefinitionLevel: 0,
 		Path:               []string{"test"},
-	}
-	_, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	})
+	_, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "nil value encountered for REQUIRED field")
 }
@@ -1898,13 +1911,13 @@ func TestDataPageV2Compress_RequiredNilError(t *testing.T) {
 	page.Schema = &format.SchemaElement{
 		RepetitionType: common.ToPtr(format.FieldRepetitionType_REQUIRED),
 	}
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:             []any{nil},
 		DefinitionLevels:   []int32{0},
 		MaxDefinitionLevel: 0,
 		Path:               []string{"test"},
-	}
-	_, _, _, err := page.dataPageV2Compress(format.CompressionCodec_UNCOMPRESSED, nil)
+	})
+	_, _, _, err := page.dataPageV2Compress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "nil value encountered for REQUIRED field")
 }
@@ -1916,13 +1929,13 @@ func TestDataPageCompress_WithNulls(t *testing.T) {
 		Type:           common.ToPtr(format.Type_INT32),
 	}
 	page.Info = &schema.Tag{}
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:             []any{int32(1), nil, int32(3)},
 		DefinitionLevels:   []int32{1, 0, 1},
 		MaxDefinitionLevel: 1,
 		Path:               []string{"test"},
-	}
-	data, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	})
+	data, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, data)
 }
@@ -1934,13 +1947,13 @@ func TestDataPageCompress_WithRepeatedValues(t *testing.T) {
 		Type:           common.ToPtr(format.Type_INT32),
 	}
 	page.Info = &schema.Tag{}
-	page.DataTable = &Table{
+	slice := tablePageSlice(&Table{
 		Values:             []any{int32(1), int32(2)},
 		DefinitionLevels:   []int32{0, 1}, // first value is not at max DL
 		MaxDefinitionLevel: 1,
 		Path:               []string{"test"},
-	}
-	data, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	})
+	data, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, data)
 }
@@ -1958,8 +1971,8 @@ func TestPageGeospatialStatisticsKeepsTypesWithNoReader(t *testing.T) {
 	}
 
 	stats := computePageGeospatialStatistics(
-		[]any{string(point), string(triangle), string(tin)},
-		[]int32{1, 1, 1}, 1, true,
+		geoPageSlice([]any{string(point), string(triangle), string(tin)}, []int32{1, 1, 1}, 1),
+		true,
 	)
 
 	require.False(t, stats.TypesUnknown)
@@ -2001,7 +2014,7 @@ func TestPageGeospatialStatisticsEmptyValue(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			stats := computePageGeospatialStatistics(tt.values, tt.defLevels, 1, true)
+			stats := computePageGeospatialStatistics(geoPageSlice(tt.values, tt.defLevels, 1), true)
 
 			require.Equal(t, tt.wantBothUnknown, stats.BoundsUnknown)
 			require.Equal(t, tt.wantBothUnknown, stats.TypesUnknown)
@@ -2026,7 +2039,7 @@ func TestPageGeospatialTypesAreSorted(t *testing.T) {
 	defLevels := []int32{1, 1, 1, 1, 1, 1}
 
 	for i := 0; i < 64; i++ {
-		stats := computePageGeospatialStatistics(values, defLevels, 1, true)
+		stats := computePageGeospatialStatistics(geoPageSlice(values, defLevels, 1), true)
 		require.Equal(t, []int32{1, 2, 3, 4, 6, 7}, stats.Types, "run %d", i)
 	}
 }
@@ -2053,7 +2066,7 @@ func TestScanPageValues_SizePastInt32(t *testing.T) {
 	// An int32 running size would wrap negative after the second value and never end the page.
 	funcTable := &sizeFuncTable{sizes: []int64{math.MaxInt32 - 1, 2, 1}}
 
-	res, err := scanPageValues(table, 0, math.MaxInt32, false, funcTable)
+	res, err := scanPageValues(tableToBuffer(table), 0, math.MaxInt32, false, funcTable)
 	require.NoError(t, err)
 	require.Equal(t, 2, res.endIdx)
 	require.Equal(t, int64(math.MaxInt32)+1, res.size)
@@ -2078,26 +2091,30 @@ func TestHeaderInt32sNarrow(t *testing.T) {
 func TestPageHeaderInt32Overflow(t *testing.T) {
 	defer func(limit int) { encoding.MaxInt32Length = limit }(encoding.MaxInt32Length)
 
+	table := &Table{
+		Values:           []any{true, false, true, false, true, false, true, false},
+		DefinitionLevels: make([]int32, 8),
+		RepetitionLevels: make([]int32, 8),
+	}
+	slice := tablePageSlice(table)
+
 	// Eight booleans pack into one byte, so a limit of 4 rejects only the value count.
 	newPage := func() *Page {
 		page := NewDataPage()
 		page.Schema = &format.SchemaElement{Type: common.ToPtr(format.Type_BOOLEAN), Name: "col"}
 		page.Info = &schema.Tag{}
-		page.DataTable = &Table{
-			Values:           []any{true, false, true, false, true, false, true, false},
-			DefinitionLevels: make([]int32, 8),
-			RepetitionLevels: make([]int32, 8),
-		}
+		page.dictNumValues = len(table.Values)
+		page.NumRows = int64(len(table.Values))
 		return page
 	}
 	indices := make([]int32, 8)
 	testCases := map[string]func(*Page) error{
 		"data-page-v1": func(p *Page) error {
-			_, err := p.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+			_, err := p.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 			return err
 		},
 		"data-page-v2": func(p *Page) error {
-			_, _, _, err := p.dataPageV2Compress(format.CompressionCodec_UNCOMPRESSED, nil)
+			_, _, _, err := p.dataPageV2Compress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 			return err
 		},
 		"dict-data-page-v1": func(p *Page) error {
@@ -2109,6 +2126,7 @@ func TestPageHeaderInt32Overflow(t *testing.T) {
 			return err
 		},
 		"dict-page": func(p *Page) error {
+			p.DataTable = table
 			_, err := p.dictPageCompress(format.CompressionCodec_UNCOMPRESSED, format.Type_BOOLEAN, nil)
 			return err
 		},
@@ -2125,6 +2143,18 @@ func TestPageHeaderInt32Overflow(t *testing.T) {
 			require.ErrorContains(t, compressPage(newPage()), "compressed page size")
 		})
 	}
+
+	// TableBuffer page builders validate entry count before allocating page buffers.
+	encoding.MaxInt32Length = 4
+	buf := tableToBuffer(&Table{
+		Schema: &format.SchemaElement{Type: common.ToPtr(format.Type_BOOLEAN), Name: "col"},
+		Info:   &schema.Tag{},
+		Values: table.Values,
+	})
+	_, _, err := TableBufferToDataPagesWithOption(buf, PageWriteOption{PageSize: 1024, CompressType: format.CompressionCodec_UNCOMPRESSED})
+	require.ErrorContains(t, err, "page header value count 8 exceeds")
+	_, _, err = TableBufferToDictDataPagesWithOption(NewDictRec(format.Type_BOOLEAN), buf, PageWriteOption{PageSize: 1024, CompressType: format.CompressionCodec_UNCOMPRESSED})
+	require.ErrorContains(t, err, "page header value count 8 exceeds")
 }
 
 func TestScanPageValues_LargeElement(t *testing.T) {
@@ -2142,7 +2172,7 @@ func TestScanPageValues_LargeElement(t *testing.T) {
 			}
 			// Simulate an oversized element without allocating a multi-gigabyte value.
 			funcTable := &sizeFuncTable{sizes: []int64{int64(math.MaxInt32) + 1, 1}}
-			res, err := scanPageValues(table, 0, math.MaxInt32, omitStats, funcTable)
+			res, err := scanPageValues(tableToBuffer(table), 0, math.MaxInt32, omitStats, funcTable)
 			require.NoError(t, err)
 			require.Equal(t, 1, res.endIdx)
 			require.Equal(t, int64(math.MaxInt32)+1, res.size)
@@ -2168,7 +2198,7 @@ func TestSetPageStatsGeospatial(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			page := NewDataPage()
 			el := &format.SchemaElement{Type: common.ToPtr(format.Type_BYTE_ARRAY), LogicalType: tc.logical}
-			setPageStats(page, pageStats{values: values, nullCount: 0}, false, el)
+			setPageStats(page, pageStats{slice: geoPageSlice(values, nil, 0), nullCount: 0}, false, el)
 			require.Equal(t, tc.wantBBox, boundingBox(page.GeospatialBounds))
 			require.Equal(t, []int32{1}, page.GeospatialTypes)
 			require.False(t, page.GeospatialTypesUnknown)
@@ -2208,4 +2238,277 @@ func TestSetPageStats(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTableBufferRoundTripAcrossChunks(t *testing.T) {
+	const count = tableChunkSize*2 + 137
+
+	testCases := []struct {
+		name      string
+		typ       format.Type
+		repType   format.FieldRepetitionType
+		maxDL     int32
+		maxRL     int32
+		version   int32
+		dict      bool
+		pageSize  int32
+		buildElem func(i int) (any, int32, int32)
+	}{
+		{
+			name:     "required_byte_array_plain_v1",
+			typ:      format.Type_BYTE_ARRAY,
+			repType:  format.FieldRepetitionType_REQUIRED,
+			version:  1,
+			pageSize: 64 * 1024,
+			buildElem: func(i int) (any, int32, int32) {
+				return fmt.Sprintf("val-%06d", i), 0, 0
+			},
+		},
+		{
+			name:     "required_byte_array_plain_v2",
+			typ:      format.Type_BYTE_ARRAY,
+			repType:  format.FieldRepetitionType_REQUIRED,
+			version:  2,
+			pageSize: 64 * 1024,
+			buildElem: func(i int) (any, int32, int32) {
+				return fmt.Sprintf("val-%06d", i), 0, 0
+			},
+		},
+		{
+			name:     "required_byte_array_dict_v2",
+			typ:      format.Type_BYTE_ARRAY,
+			repType:  format.FieldRepetitionType_REQUIRED,
+			version:  2,
+			dict:     true,
+			pageSize: 64 * 1024,
+			buildElem: func(i int) (any, int32, int32) {
+				return fmt.Sprintf("cat-%02d", i%32), 0, 0
+			},
+		},
+		{
+			name:     "repeated_int32_plain_v2",
+			typ:      format.Type_INT32,
+			repType:  format.FieldRepetitionType_REPEATED,
+			maxDL:    1,
+			maxRL:    1,
+			version:  2,
+			pageSize: 16 * 1024,
+			buildElem: func(i int) (any, int32, int32) {
+				rl := int32(0)
+				if i%3 != 0 {
+					rl = 1
+				}
+				if i%7 == 0 {
+					return nil, 0, rl
+				}
+				return int32(i), 1, rl
+			},
+		},
+		{
+			name:     "repeated_int32_dict_v1",
+			typ:      format.Type_INT32,
+			repType:  format.FieldRepetitionType_REPEATED,
+			maxDL:    1,
+			maxRL:    1,
+			version:  1,
+			dict:     true,
+			pageSize: 16 * 1024,
+			buildElem: func(i int) (any, int32, int32) {
+				rl := int32(0)
+				if i%4 != 0 {
+					rl = 1
+				}
+				if i%5 == 0 {
+					return nil, 0, rl
+				}
+				return int32(i % 19), 1, rl
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			se := &format.SchemaElement{
+				Type:           common.ToPtr(tc.typ),
+				RepetitionType: common.ToPtr(tc.repType),
+				Name:           "col",
+			}
+			info := &schema.Tag{}
+			if tc.dict {
+				info.Encoding = format.Encoding_RLE_DICTIONARY
+			}
+
+			buf := NewEmptyTableBuffer()
+			buf.RepetitionType = tc.repType
+			buf.Schema = se
+			buf.Path = []string{"col"}
+			buf.MaxDefinitionLevel = tc.maxDL
+			buf.MaxRepetitionLevel = tc.maxRL
+			buf.Info = info
+
+			tbl := &Table{
+				RepetitionType:     tc.repType,
+				Schema:             se,
+				Path:               []string{"col"},
+				MaxDefinitionLevel: tc.maxDL,
+				MaxRepetitionLevel: tc.maxRL,
+				Info:               info,
+				Values:             make([]any, count),
+				DefinitionLevels:   make([]int32, count),
+				RepetitionLevels:   make([]int32, count),
+			}
+
+			var wantUnencodedBytes int64
+			for i := range count {
+				v, dl, rl := tc.buildElem(i)
+				buf.Append(v, dl, rl)
+				tbl.Values[i] = v
+				tbl.DefinitionLevels[i] = dl
+				tbl.RepetitionLevels[i] = rl
+				if tc.typ == format.Type_BYTE_ARRAY && v != nil && dl == tc.maxDL {
+					wantUnencodedBytes += int64(len(v.(string)))
+				}
+			}
+
+			opt := PageWriteOption{
+				PageSize:        tc.pageSize,
+				CompressType:    format.CompressionCodec_SNAPPY,
+				DataPageVersion: tc.version,
+			}
+
+			var bufPages, flatPages []*Page
+			var dictRec *DictRecType
+			var err error
+			if tc.dict {
+				dictRec = NewDictRec(tc.typ)
+				bufPages, _, err = TableBufferToDictDataPagesWithOption(dictRec, buf, opt)
+				require.NoError(t, err)
+				flatPages, _, err = TableToDictDataPagesWithOption(NewDictRec(tc.typ), tbl, opt)
+				require.NoError(t, err)
+			} else {
+				bufPages, _, err = TableBufferToDataPagesWithOption(buf, opt)
+				require.NoError(t, err)
+				flatPages, _, err = TableToDataPagesWithOption(tbl, opt)
+				require.NoError(t, err)
+			}
+
+			assertPagesMatch(t, flatPages, bufPages, tc.typ == format.Type_BYTE_ARRAY, wantUnencodedBytes)
+			assertPagesRoundTrip(t, se, bufPages, dictRec, opt, tbl)
+		})
+	}
+}
+
+func assertPagesRoundTrip(t *testing.T, se *format.SchemaElement, pages []*Page, dictRec *DictRecType, opt PageWriteOption, want *Table) {
+	t.Helper()
+	rootChildren := int32(1)
+	sh, err := schema.NewSchemaHandlerFromSchemaList([]*format.SchemaElement{
+		{Name: "root", NumChildren: &rootChildren},
+		se,
+	})
+	require.NoError(t, err)
+	cmd := &format.ColumnMetaData{
+		Type:         *se.Type,
+		Codec:        opt.CompressType,
+		PathInSchema: []string{se.Name},
+	}
+
+	readOpt := &PageReadOptions{MaxDecodedBatchBytes: NoSizeLimit}
+	var dictVals []any
+	if dictRec != nil {
+		dictPage, _, err := DictRecToDictPageWithOption(dictRec, opt)
+		require.NoError(t, err)
+		readDict, _, _, err := ReadPage(bufferedTransportFrom(dictPage.RawData), sh, metaLeaf(sh, cmd), cmd, readOpt)
+		require.NoError(t, err)
+		dictVals = readDict.DataTable.Values
+	}
+
+	gotVals := make([]any, 0, len(want.Values))
+	gotDLs := make([]int32, 0, len(want.Values))
+	gotRLs := make([]int32, 0, len(want.Values))
+	for _, p := range pages {
+		readPage, _, _, err := ReadPage(bufferedTransportFrom(p.RawData), sh, metaLeaf(sh, cmd), cmd, readOpt)
+		require.NoError(t, err)
+		for {
+			for _, v := range readPage.DataTable.Values {
+				if dictVals != nil && v != nil {
+					v = dictVals[v.(int64)]
+				}
+				gotVals = append(gotVals, v)
+			}
+			gotDLs = append(gotDLs, readPage.DataTable.DefinitionLevels...)
+			gotRLs = append(gotRLs, readPage.DataTable.RepetitionLevels...)
+			if !readPage.HasMoreValues() {
+				break
+			}
+			_, _, err = readPage.ReadBatch(true)
+			require.NoError(t, err)
+		}
+	}
+	require.Equal(t, want.Values, gotVals)
+	require.Equal(t, want.DefinitionLevels, gotDLs)
+	require.Equal(t, want.RepetitionLevels, gotRLs)
+}
+
+func assertPagesMatch(t *testing.T, flatPages, bufPages []*Page, checkUnencoded bool, wantUnencodedBytes int64) {
+	t.Helper()
+	require.Equal(t, len(flatPages), len(bufPages))
+	var gotUnencodedBytes int64
+	for i := range bufPages {
+		require.Nil(t, bufPages[i].DataTable)
+		require.Equal(t, flatPages[i].RawData, bufPages[i].RawData, "page %d bytes", i)
+		require.Equal(t, flatPages[i].NumRows, bufPages[i].NumRows, "page %d rows", i)
+		require.Equal(t, flatPages[i].DefinitionLevelHistogram, bufPages[i].DefinitionLevelHistogram)
+		require.Equal(t, flatPages[i].RepetitionLevelHistogram, bufPages[i].RepetitionLevelHistogram)
+		if checkUnencoded {
+			require.NotNil(t, bufPages[i].UnencodedByteArrayDataBytes)
+			gotUnencodedBytes += *bufPages[i].UnencodedByteArrayDataBytes
+		}
+	}
+	if checkUnencoded {
+		require.Equal(t, wantUnencodedBytes, gotUnencodedBytes)
+	}
+}
+
+func TestTableToDictDataPages_PlainFallbackPastChunkBoundary(t *testing.T) {
+	// Exercise mid-table dictionary-to-plain fallback past index 4096 on a wrapped flat Table.
+	const count = tableChunkSize + 500
+	dictTag, err := schema.StringToTag("name=value, type=BYTE_ARRAY, encoding=PLAIN_DICTIONARY")
+	require.NoError(t, err)
+
+	vals := make([]any, count)
+	for i := range count {
+		if i < tableChunkSize+100 {
+			vals[i] = "same"
+		} else {
+			vals[i] = fmt.Sprintf("unique-%06d", i)
+		}
+	}
+	table := &Table{
+		Schema: &format.SchemaElement{
+			Type:           common.ToPtr(format.Type_BYTE_ARRAY),
+			RepetitionType: common.ToPtr(format.FieldRepetitionType_REQUIRED),
+		},
+		Values:             vals,
+		DefinitionLevels:   make([]int32, count),
+		RepetitionLevels:   make([]int32, count),
+		MaxDefinitionLevel: 0,
+		Info:               dictTag,
+	}
+
+	dictRec := NewDictRecWithLimit(format.Type_BYTE_ARRAY, 64)
+	pages, _, err := TableToDictDataPagesWithOption(dictRec, table, PageWriteOption{
+		PageSize:        4096,
+		CompressType:    format.CompressionCodec_UNCOMPRESSED,
+		DataPageVersion: 2,
+	})
+	require.NoError(t, err)
+	require.Greater(t, len(pages), 1)
+	require.Equal(t, format.Encoding_RLE_DICTIONARY, pages[0].Header.DataPageHeaderV2.Encoding)
+	require.Equal(t, format.Encoding_PLAIN, pages[len(pages)-1].Header.DataPageHeaderV2.Encoding)
+
+	var totalVals int32
+	for _, p := range pages {
+		totalVals += p.Header.DataPageHeaderV2.NumValues
+	}
+	require.Equal(t, int32(count), totalVals)
 }

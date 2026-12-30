@@ -24,8 +24,8 @@ func TestHandleUnknown(t *testing.T) {
 	require.NoError(t, err)
 	node := &jsonNode{Val: reflect.ValueOf(1), Index: idx}
 	se := sh.SchemaElements[idx]
-	table := layout.NewEmptyTable()
-	tables := []*layout.Table{table}
+	table := layout.NewEmptyTableBuffer()
+	tables := []*layout.TableBuffer{table}
 	_, err = handleUnknown(node, se, tables, sh)
 	require.EqualError(t, err, "UNKNOWN column must have nil value, got non-nil")
 
@@ -33,7 +33,8 @@ func TestHandleUnknown(t *testing.T) {
 	handled, err := handleUnknown(node, se, tables, sh)
 	require.NoError(t, err)
 	require.True(t, handled)
-	require.Equal(t, []any{nil}, table.Values)
+	require.Equal(t, 1, table.Len())
+	require.Nil(t, table.ValueAt(0))
 }
 
 // TestHandleVariantMatchesGoValues checks that JSON and Go rows write the same VARIANT metadata, values and levels.
@@ -116,11 +117,12 @@ func TestHandleVariant(t *testing.T) {
 	// A broken VARIANT entry stands in for schemas the writer would refuse.
 	info := schema.VariantInfo(sh, optionalIdx)
 	require.NotNil(t, info)
+	bufs := re.ColumnBuffers()
 	t.Run("missing_children", func(t *testing.T) {
 		defer func(metadata int32) { info.MetadataIdx = metadata }(info.MetadataIdx)
 		info.MetadataIdx = -1
 		node := &jsonNode{Val: reflect.ValueOf("x"), Index: optionalIdx, DL: 1}
-		handled, err := handleVariant(node, sh.SchemaElements[optionalIdx], tables, sh)
+		handled, err := handleVariant(node, sh.SchemaElements[optionalIdx], bufs, sh)
 		require.True(t, handled)
 		require.ErrorContains(t, err, "missing required children")
 	})
@@ -134,7 +136,7 @@ func TestHandleVariant(t *testing.T) {
 			saved := *child
 			*child = optionalIdx
 			node := &jsonNode{Val: reflect.ValueOf("x"), Index: optionalIdx, DL: 1}
-			handled, err := handleVariant(node, sh.SchemaElements[optionalIdx], tables, sh)
+			handled, err := handleVariant(node, sh.SchemaElements[optionalIdx], bufs, sh)
 			*child = saved
 			require.True(t, handled)
 			require.ErrorContains(t, err, "has no table")

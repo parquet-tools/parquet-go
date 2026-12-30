@@ -324,7 +324,7 @@ func TestRowEncoderDecodeJSON(t *testing.T) {
 		re, err := NewRowEncoder(sh)
 		require.NoError(t, err)
 
-		row := packJSONRow(re.jsonOwnerID, []*layout.Table{{}}, 0)
+		row := packJSONRow(re.jsonOwnerID, []*layout.TableBuffer{{}}, 0)
 		require.NoError(t, re.AppendDecodedJSON(row))
 		require.Empty(t, re.Tables()[0].Values)
 		require.EqualValues(t, 1, re.NumRows())

@@ -16,7 +16,7 @@ func unknownColumnError(sh *schema.SchemaHandler, idx int32) error {
 }
 
 // handleUnknown enforces that UNKNOWN logical type columns always receive nil values.
-func handleUnknown(node *jsonNode, se *format.SchemaElement, res []*layout.Table, sh *schema.SchemaHandler) (bool, error) {
+func handleUnknown(node *jsonNode, se *format.SchemaElement, res []*layout.TableBuffer, sh *schema.SchemaHandler) (bool, error) {
 	if se.LogicalType == nil || se.LogicalType.UNKNOWN == nil {
 		return false, nil
 	}
@@ -25,14 +25,12 @@ func handleUnknown(node *jsonNode, se *format.SchemaElement, res []*layout.Table
 		return false, errors.New("UNKNOWN column must have nil value, got non-nil")
 	}
 	table := res[schema.LeafOrdinal(sh, node.Index)]
-	table.Values = append(table.Values, nil)
-	table.DefinitionLevels = append(table.DefinitionLevels, node.DL)
-	table.RepetitionLevels = append(table.RepetitionLevels, node.RL)
+	table.Append(nil, node.DL, node.RL)
 	return true, nil
 }
 
 // handleVariant writes a JSON value to a VARIANT column's metadata and value.
-func handleVariant(node *jsonNode, element *format.SchemaElement, res []*layout.Table, schemaHandler *schema.SchemaHandler) (bool, error) {
+func handleVariant(node *jsonNode, element *format.SchemaElement, res []*layout.TableBuffer, schemaHandler *schema.SchemaHandler) (bool, error) {
 	if element.LogicalType == nil || element.LogicalType.VARIANT == nil {
 		return false, nil
 	}
@@ -70,9 +68,7 @@ func handleVariant(node *jsonNode, element *format.SchemaElement, res []*layout.
 			return fmt.Errorf("VARIANT child %s has no table", schema.Display(schemaHandler, idx))
 		}
 		table := res[leaf]
-		table.Values = append(table.Values, string(value))
-		table.DefinitionLevels = append(table.DefinitionLevels, childDL)
-		table.RepetitionLevels = append(table.RepetitionLevels, node.RL)
+		table.Append(string(value), childDL, node.RL)
 		return nil
 	}
 	if err := appendChild(info.MetadataIdx, v.Metadata); err != nil {

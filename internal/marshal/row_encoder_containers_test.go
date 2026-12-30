@@ -32,7 +32,8 @@ func TestRowEncoderMissingStructFieldsAndCyclicSlice(t *testing.T) {
 	require.Equal(t, []any{nil}, tag.Values)
 	require.Equal(t, []int32{0}, tag.DefinitionLevels)
 	enc.Reset()
-	require.Empty(t, tag.Values)
+	require.Zero(t, enc.ColumnBuffers()[1].Len())
+	require.Empty(t, enc.Tables()[1].Values)
 	require.Zero(t, enc.NumRows())
 	require.Zero(t, enc.BufferedBytes())
 }

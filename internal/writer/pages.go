@@ -10,15 +10,15 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/layout"
 )
 
-func (pw *ParquetWriter) tableCompressionCodec(table *layout.Table) format.CompressionCodec {
+func (pw *ParquetWriter) tableCompressionCodec(table *layout.TableBuffer) format.CompressionCodec {
 	if table.Info != nil && table.Info.CompressionCodec != nil {
 		return *table.Info.CompressionCodec
 	}
 	return pw.compressionType
 }
 
-func (pw *ParquetWriter) tableToPlainPages(leaf int, table *layout.Table, compressionType format.CompressionCodec, compressor *compress.Compressor) ([]*layout.Page, error) {
-	pages, _, err := layout.TableToDataPagesWithOption(table, layout.PageWriteOption{
+func (pw *ParquetWriter) tableToPlainPages(leaf int, table *layout.TableBuffer, compressionType format.CompressionCodec, compressor *compress.Compressor) ([]*layout.Page, error) {
+	pages, _, err := layout.TableBufferToDataPagesWithOption(table, layout.PageWriteOption{
 		Context:         pw.context(),
 		PageSize:        int32(pw.pageSize),
 		CompressType:    compressionType,
@@ -32,7 +32,7 @@ func (pw *ParquetWriter) tableToPlainPages(leaf int, table *layout.Table, compre
 	return pages, nil
 }
 
-func (pw *ParquetWriter) convertTableToPages(leaf int, table *layout.Table) ([]*layout.Page, error) {
+func (pw *ParquetWriter) convertTableToPages(leaf int, table *layout.TableBuffer) ([]*layout.Page, error) {
 	compressionType := pw.tableCompressionCodec(table)
 	compressor := pw.compressorForColumn(leaf)
 	if usesDictionaryEncoding(table) {
@@ -55,9 +55,6 @@ func (pw *ParquetWriter) mergePages(pageLists [][]*layout.Page) {
 		}
 		for _, page := range pages {
 			pw.size += int64(len(page.RawData))
-			if !isDictionaryDataPage(page) {
-				page.DataTable = nil // release memory
-			}
 		}
 	}
 }
@@ -68,7 +65,7 @@ type dictColumnRollback struct {
 	snap layout.DictSnapshot
 }
 
-func (pw *ParquetWriter) snapshotDictColumns(tables []*layout.Table) []dictColumnRollback {
+func (pw *ParquetWriter) snapshotDictColumns(tables []*layout.TableBuffer) []dictColumnRollback {
 	if pw.dictRecs == nil {
 		pw.dictRecs = make([]*layout.DictRecType, len(tables))
 	}
@@ -103,7 +100,7 @@ func (pw *ParquetWriter) flushTables() error {
 		return nil
 	}
 	batchBytes := pw.rowEncoder.BufferedBytes()
-	tables, batchRows := pw.rowEncoder.Tables(), pw.rowEncoder.NumRows()
+	tables, batchRows := pw.rowEncoder.ColumnBuffers(), pw.rowEncoder.NumRows()
 	if len(tables) == 0 {
 		// Schema with zero columns: track buffered rows and size directly.
 		pw.rowEncoder.Reset()

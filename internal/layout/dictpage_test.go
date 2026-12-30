@@ -98,7 +98,7 @@ func TestScanDictPageValues_RequiredNil(t *testing.T) {
 	dictRec := NewDictRec(format.Type_INT32)
 	funcTable, _ := common.FindFuncTable(common.ToPtr(format.Type_INT32), nil, nil)
 
-	_, err := scanDictPageValues(table, dictRec, 0, 1024, false, funcTable)
+	_, err := scanDictPageValues(tableToBuffer(table), dictRec, 0, 1024, false, funcTable)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "nil value encountered for REQUIRED field")
 
@@ -111,7 +111,7 @@ func TestScanDictPageValues_RequiredNil(t *testing.T) {
 		DefinitionLevels:   []int32{1},
 		MaxDefinitionLevel: 1,
 	}
-	_, err = scanDictPageValues(optTable, NewDictRec(format.Type_INT32), 0, 1024, false, funcTable)
+	_, err = scanDictPageValues(tableToBuffer(optTable), NewDictRec(format.Type_INT32), 0, 1024, false, funcTable)
 	require.ErrorContains(t, err, "nil value encountered at max definition level")
 
 	belowMaxDL := &Table{
@@ -124,7 +124,7 @@ func TestScanDictPageValues_RequiredNil(t *testing.T) {
 		RepetitionLevels:   []int32{0, 0, 0},
 		MaxDefinitionLevel: 1,
 	}
-	res, err := scanDictPageValues(belowMaxDL, NewDictRec(format.Type_INT32), 0, 1024, false, funcTable)
+	res, err := scanDictPageValues(tableToBuffer(belowMaxDL), NewDictRec(format.Type_INT32), 0, 1024, false, funcTable)
 	require.NoError(t, err)
 	require.Equal(t, int32(10), res.minVal)
 	require.Equal(t, int32(20), res.maxVal)
@@ -212,9 +212,9 @@ func TestScanDictPageValues_OptionalNull(t *testing.T) {
 	dictRec := NewDictRec(format.Type_INT32)
 	funcTable, _ := common.FindFuncTable(common.ToPtr(format.Type_INT32), nil, nil)
 
-	res, err := scanDictPageValues(table, dictRec, 0, 1024, false, funcTable)
+	res, err := scanDictPageValues(tableToBuffer(table), dictRec, 0, 1024, false, funcTable)
 	require.NoError(t, err)
-	require.Equal(t, int32(2), res.numValues)
+	require.Equal(t, 2, res.numValues)
 	require.Equal(t, int64(1), res.nullCount)
 	// The repeated value 1 must reuse the same dictionary index.
 	require.Len(t, dictRec.DictSlice, 1)
@@ -230,7 +230,7 @@ func TestScanDictPageValues_SizePastInt32(t *testing.T) {
 	// An int32 running size would wrap negative after the second value and never end the page.
 	funcTable := &sizeFuncTable{sizes: []int64{math.MaxInt32 - 1, 2, 1}}
 
-	res, err := scanDictPageValues(table, NewDictRec(format.Type_INT32), 0, math.MaxInt32, false, funcTable)
+	res, err := scanDictPageValues(tableToBuffer(table), NewDictRec(format.Type_INT32), 0, math.MaxInt32, false, funcTable)
 	require.NoError(t, err)
 	require.Equal(t, 2, res.endIdx)
 	require.Equal(t, int64(math.MaxInt32)+1, res.size)
@@ -258,9 +258,9 @@ func TestScanDictPageValues_OmitStats(t *testing.T) {
 	dictRec := NewDictRec(format.Type_INT32)
 	funcTable, _ := common.FindFuncTable(common.ToPtr(format.Type_INT32), nil, nil)
 
-	res, err := scanDictPageValues(table, dictRec, 0, 1024, true, funcTable)
+	res, err := scanDictPageValues(tableToBuffer(table), dictRec, 0, 1024, true, funcTable)
 	require.NoError(t, err)
-	require.Equal(t, int32(2), res.numValues)
+	require.Equal(t, 2, res.numValues)
 }
 
 // wkbPointAt spells a little-endian 2D WKB point.
@@ -555,7 +555,7 @@ func TestScanDictPageValues_LargeElement(t *testing.T) {
 			}
 			// Simulate an oversized element without allocating a multi-gigabyte value.
 			funcTable := &sizeFuncTable{sizes: []int64{int64(math.MaxInt32) + 1, 1}}
-			res, err := scanDictPageValues(table, NewDictRec(format.Type_INT32), 0, math.MaxInt32, omitStats, funcTable)
+			res, err := scanDictPageValues(tableToBuffer(table), NewDictRec(format.Type_INT32), 0, math.MaxInt32, omitStats, funcTable)
 			require.NoError(t, err)
 			require.Equal(t, 1, res.endIdx)
 			require.Equal(t, int64(math.MaxInt32)+1, res.size)

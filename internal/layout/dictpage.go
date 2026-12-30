@@ -89,7 +89,7 @@ func (page *Page) dictPageCompress(compressType format.CompressionCodec, pT form
 // dictPageValueResult holds the results from scanning one page's worth of values for dictionary encoding.
 type dictPageValueResult struct {
 	endIdx         int
-	numValues      int32
+	numValues      int
 	size           int64
 	minVal         any
 	maxVal         any
@@ -98,50 +98,72 @@ type dictPageValueResult struct {
 	dictionaryFull bool
 }
 
-// scanDictPageValues scans table values from startIdx to build one page, collecting dictionary indices and stats.
-func scanDictPageValues(table *Table, dictRec *DictRecType, startIdx int, pageSize int32, omitStats bool, funcTable common.FuncTable) (dictPageValueResult, error) {
-	totalLn := len(table.Values)
-	r := dictPageValueResult{endIdx: startIdx}
+type dictPageScanner struct {
+	buf       *TableBuffer
+	dictRec   *DictRecType
+	startIdx  int
+	pageSize  int32
+	omitStats bool
+	funcTable common.FuncTable
+}
 
-	for r.endIdx < totalLn {
+// scanDictPageValues scans buffer entries from startIdx to build one page, collecting dictionary indices and stats.
+func scanDictPageValues(buf *TableBuffer, dictRec *DictRecType, startIdx int, pageSize int32, omitStats bool, funcTable common.FuncTable) (dictPageValueResult, error) {
+	r := dictPageValueResult{endIdx: startIdx}
+	sc := dictPageScanner{buf: buf, dictRec: dictRec, startIdx: startIdx, pageSize: pageSize, omitStats: omitStats, funcTable: funcTable}
+	err := buf.forEachChunkRange(startIdx, buf.length, func(_ int, c *tableChunk, lo, hi int) (bool, error) {
+		return sc.scanChunk(c, lo, hi, &r)
+	})
+	return r, err
+}
+
+func (sc *dictPageScanner) scanChunk(c *tableChunk, lo, hi int, r *dictPageValueResult) (bool, error) {
+	maxDL := sc.buf.MaxDefinitionLevel
+	vals := c.values[lo:hi]
+	var dls, rls []int32
+	if c.dls != nil {
+		dls = c.dls[lo:hi]
+	}
+	if c.rls != nil {
+		rls = c.rls[lo:hi]
+	}
+	for j, v := range vals {
 		// The offset index needs pages to start rows, so past the budget a page runs on to the next
 		// repetition level 0, which in a flat column is the next value.
-		if r.endIdx > startIdx && r.size >= int64(pageSize) && table.RepetitionLevels[r.endIdx] == 0 {
-			break
+		if r.endIdx > sc.startIdx && r.size >= int64(sc.pageSize) && (rls == nil || rls[j] == 0) {
+			return false, nil
 		}
-		if table.DefinitionLevels[r.endIdx] != table.MaxDefinitionLevel {
+		if dls != nil && dls[j] != maxDL {
 			r.nullCount++
 			r.endIdx++
 			continue
 		}
-		if table.Values[r.endIdx] == nil {
-			if err := checkNilAtMaxDL(table.Schema, table, r.endIdx); err != nil {
-				return r, fmt.Errorf("dictionary scan index %d: %w", r.endIdx, err)
-			}
+		if v == nil {
+			return false, fmt.Errorf("dictionary scan index %d: %w", r.endIdx, checkNilAtMaxDL(sc.buf.Schema, r.endIdx))
 		}
-		if err := checkFixedLenByteArrayWidth(table.Schema, table.Values[r.endIdx]); err != nil {
-			return r, err
+		if err := checkFixedLenByteArrayWidth(sc.buf.Schema, v); err != nil {
+			return false, err
 		}
 		r.numValues++
 		var elSize int64
-		if omitStats {
-			_, _, elSize = funcTable.MinMaxSize(nil, nil, table.Values[r.endIdx])
+		if sc.omitStats {
+			_, _, elSize = sc.funcTable.MinMaxSize(nil, nil, v)
 		} else {
-			r.minVal, r.maxVal, elSize = funcTable.MinMaxSize(r.minVal, r.maxVal, table.Values[r.endIdx])
+			r.minVal, r.maxVal, elSize = sc.funcTable.MinMaxSize(r.minVal, r.maxVal, v)
 		}
 		r.size += elSize
-		index, ok, err := dictRec.tryLookupOrInsert(table.Values[r.endIdx])
+		index, ok, err := sc.dictRec.tryLookupOrInsert(v)
 		if err != nil {
-			return r, fmt.Errorf("measure dictionary value: %w", err)
+			return false, fmt.Errorf("measure dictionary value: %w", err)
 		}
 		if !ok {
 			r.dictionaryFull = true
-			return r, nil
+			return false, nil
 		}
 		r.values = append(r.values, index)
 		r.endIdx++
 	}
-	return r, nil
+	return true, nil
 }
 
 // dictionaryKey reuses the original key unless float equality would lose a zero sign or miss a NaN.

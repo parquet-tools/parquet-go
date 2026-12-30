@@ -10,7 +10,7 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/layout"
 )
 
-func usesDictionaryEncoding(table *layout.Table) bool {
+func usesDictionaryEncoding(table *layout.TableBuffer) bool {
 	return table.Info.Encoding == format.Encoding_PLAIN_DICTIONARY ||
 		table.Info.Encoding == format.Encoding_RLE_DICTIONARY
 }
@@ -29,7 +29,7 @@ func isDictionaryDataPage(page *layout.Page) bool {
 }
 
 // tableToDictPages encodes table against its column's recorder in dictRecs, which the caller has sized.
-func (pw *ParquetWriter) tableToDictPages(leaf int, table *layout.Table, compressionType format.CompressionCodec, compressor *compress.Compressor) ([]*layout.Page, error) {
+func (pw *ParquetWriter) tableToDictPages(leaf int, table *layout.TableBuffer, compressionType format.CompressionCodec, compressor *compress.Compressor) ([]*layout.Page, error) {
 	// Each column has its own slot, so pages built in parallel never share one.
 	dictRec := pw.dictRecs[leaf]
 	if dictRec == nil {
@@ -37,7 +37,7 @@ func (pw *ParquetWriter) tableToDictPages(leaf int, table *layout.Table, compres
 		pw.dictRecs[leaf] = dictRec
 	}
 
-	pages, _, err := layout.TableToDictDataPagesWithOption(dictRec, table, layout.PageWriteOption{
+	pages, _, err := layout.TableBufferToDictDataPagesWithOption(dictRec, table, layout.PageWriteOption{
 		Context:         pw.context(),
 		PageSize:        int32(pw.pageSize),
 		CompressType:    compressionType,
