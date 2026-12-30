@@ -546,6 +546,12 @@ h2 {{
   width: min(100%, 175vh);
   font-size: 16px; font-weight: 600; margin: 0 auto;
 }}
+h2 a {{
+  color: #0969da; text-decoration: none;
+}}
+h2 a:hover {{
+  text-decoration: underline;
+}}
 .chart {{
   display: block;
   width: min(100%, 175vh);
@@ -569,7 +575,7 @@ p.meta {{
 </head>
 <body>
 <main class="chart-page">
-<h2>{REPO} — Test Coverage</h2>
+<h2><a href="https://github.com/{REPO}">{REPO}</a> — Test Coverage</h2>
 <div id="tip"></div>
 <svg class="chart" viewBox="0 0 {W} {H}" role="img" aria-labelledby="chart-title chart-desc">
   <title id="chart-title">{REPO} test coverage history</title>
