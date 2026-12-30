@@ -3,7 +3,9 @@ package parquet_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -211,6 +213,54 @@ func TestFileCryptoMetaData(t *testing.T) {
 				require.NotNil(t, meta)
 				require.NotNil(t, meta.GetEncryptionAlgorithm())
 				require.Equal(t, keyID, meta.GetKeyMetadata())
+			}
+		})
+	}
+}
+
+func TestConcurrentPageInspection(t *testing.T) {
+	t.Parallel()
+	data := writeSampleStudents(t, 25)
+	for name, open := range map[string]func(context.Context) (testReader, error){
+		"reader": func(ctx context.Context) (testReader, error) {
+			return parquet.NewReader[sampleStudent](ctx, bytes.NewReader(data), int64(len(data)), parquet.WithNP(2))
+		},
+		"column-reader": func(ctx context.Context) (testReader, error) {
+			return parquet.NewColumnReader(ctx, bytes.NewReader(data), int64(len(data)), parquet.WithNP(2))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, err := open(t.Context())
+			require.NoError(t, err)
+			defer func() { require.NoError(t, r.Close()) }()
+
+			const workers = 12
+			start := make(chan struct{})
+			errs := make(chan error, workers*3)
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					ctx := t.Context()
+					if headers, err := r.GetAllPageHeaders(ctx, 0, 1); err != nil || len(headers) < 2 {
+						errs <- fmt.Errorf("GetAllPageHeaders: len=%d err=%v", len(headers), err)
+					}
+					if first, err := r.GetFirstDataPageHeader(ctx, 0, 1); err != nil || first == nil {
+						errs <- fmt.Errorf("GetFirstDataPageHeader: first=%v err=%v", first, err)
+					}
+					if vals, err := r.ReadDictionaryPageValues(ctx, 0, 1); err != nil || len(vals) == 0 {
+						errs <- fmt.Errorf("ReadDictionaryPageValues: len=%d err=%v", len(vals), err)
+					}
+				}()
+			}
+			close(start)
+			wg.Wait()
+			close(errs)
+			for err := range errs {
+				require.NoError(t, err)
 			}
 		})
 	}

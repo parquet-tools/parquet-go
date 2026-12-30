@@ -3,17 +3,22 @@ package reader
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/columnpath"
+	"github.com/parquet-tools/parquet-go/internal/common"
+	"github.com/parquet-tools/parquet-go/internal/encryption"
 	"github.com/parquet-tools/parquet-go/internal/pio"
 	"github.com/parquet-tools/parquet-go/internal/writer"
 )
@@ -554,5 +559,234 @@ func TestPageInspectionBoundsAndLargeHeader(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, headers[0].Offset, first.Offset)
 		require.Equal(t, headers[0].NumValues, first.NumValues)
+	})
+}
+
+type concurrentInspectRow struct {
+	A string `parquet:"name=a, type=BYTE_ARRAY, convertedtype=UTF8, encoding=RLE_DICTIONARY"`
+	B string `parquet:"name=b, type=BYTE_ARRAY, convertedtype=UTF8, encoding=RLE_DICTIONARY"`
+	C string `parquet:"name=c, type=BYTE_ARRAY, convertedtype=UTF8, encoding=RLE_DICTIONARY"`
+}
+
+type inspectCtxTag struct{}
+
+func writeConcurrentInspectFixture(t *testing.T, opts ...writer.WriterOption) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	allOpts := append([]writer.WriterOption{writer.WithNP(1), writer.WithPageSize(64)}, opts...)
+	pw, err := writer.NewParquetWriter(t.Context(), &buf, new(concurrentInspectRow), allOpts...)
+	require.NoError(t, err)
+	for i := range 40 {
+		require.NoError(t, pw.Write(t.Context(), concurrentInspectRow{
+			A: fmt.Sprintf("a-%d", i%3),
+			B: fmt.Sprintf("b-%d", i%3),
+			C: fmt.Sprintf("c-%d", i%3),
+		}))
+	}
+	require.NoError(t, pw.WriteStop(t.Context()))
+	return buf.Bytes()
+}
+
+// stripEncryptedColumnMetadata drops optional encrypted_column_metadata in a signed plaintext-footer file so open does not resolve keys before inspection runs.
+func stripEncryptedColumnMetadata(t *testing.T, data, key []byte) []byte {
+	t.Helper()
+	size := int(binary.LittleEndian.Uint32(data[len(data)-8:]))
+	start := len(data) - 8 - size
+	section := data[start : len(data)-8]
+	footer, err := readFileMetaDataFromBytes(t.Context(), section[:len(section)-28])
+	require.NoError(t, err)
+	for _, rg := range footer.RowGroups {
+		for _, col := range rg.Columns {
+			col.EncryptedColumnMetadata = nil
+		}
+	}
+	footerBytes := serializeThrift(t, footer)
+	alg := footer.GetEncryptionAlgorithm().GetAES_GCM_V1()
+	aad := encryption.AAD(alg.GetAadPrefix(), alg.GetAadFileUnique(), encryption.ModuleFooter, 0, 0, 0)
+	sig := signPlaintextFooter(t, key, aad, footerBytes)
+	newSection := append(footerBytes, sig...)
+	out := append([]byte(nil), data[:start]...)
+	out = append(out, newSection...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(newSection)))
+	return append(out, common.MagicBytes...)
+}
+
+func checkConcurrentInspectWorker(ctx context.Context, pr *ParquetReader, id, col, hiddenCol int, deniedErr error, wantDict [][]any) error {
+	headers, err := pr.GetAllPageHeaders(ctx, 0, col)
+	if col == hiddenCol {
+		if !errors.Is(err, deniedErr) {
+			return fmt.Errorf("worker %d GetAllPageHeaders: got %v, want %v", id, err, deniedErr)
+		}
+	} else if err != nil || len(headers) < 2 {
+		return fmt.Errorf("worker %d GetAllPageHeaders: len=%d err=%v", id, len(headers), err)
+	}
+
+	first, err := pr.GetFirstDataPageHeader(ctx, 0, col)
+	if col == hiddenCol {
+		if !errors.Is(err, deniedErr) {
+			return fmt.Errorf("worker %d GetFirstDataPageHeader: got %v, want %v", id, err, deniedErr)
+		}
+	} else if err != nil || first == nil || first.PageType != format.PageType_DATA_PAGE {
+		return fmt.Errorf("worker %d GetFirstDataPageHeader: first=%v err=%v", id, first, err)
+	}
+
+	vals, err := pr.ReadDictionaryPageValues(ctx, 0, col)
+	if col == hiddenCol {
+		if !errors.Is(err, deniedErr) {
+			return fmt.Errorf("worker %d ReadDictionaryPageValues: got %v, want %v", id, err, deniedErr)
+		}
+	} else if err != nil || fmt.Sprint(vals) != fmt.Sprint(wantDict[col]) {
+		return fmt.Errorf("worker %d ReadDictionaryPageValues: vals=%v err=%v", id, vals, err)
+	}
+	return nil
+}
+
+func runConcurrentPageInspection(t *testing.T, pr *ParquetReader, hiddenCol int, deniedErr error) {
+	t.Helper()
+	wantDict := [][]any{
+		{"a-0", "a-1", "a-2"},
+		{"b-0", "b-1", "b-2"},
+		{"c-0", "c-1", "c-2"},
+	}
+	const workers = 16
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for w := range workers {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			<-start
+			ctx := context.WithValue(t.Context(), inspectCtxTag{}, fmt.Sprintf("worker-%d", id))
+			if err := checkConcurrentInspectWorker(ctx, pr, id, id%3, hiddenCol, deniedErr, wantDict); err != nil {
+				errs <- err
+			}
+		}(w)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+}
+
+func TestPageInspectionConcurrent(t *testing.T) {
+	t.Parallel()
+
+	footerKey := []byte("0123456789abcdef")
+	colKeyB := []byte("fedcba9876543210")
+	colKeyC := []byte("abcdef0123456789")
+	footerMeta := []byte("footer-key-id")
+	colMetaB := []byte("col-b-key-id")
+	colMetaC := []byte("col-c-key-id")
+	deniedErr := errors.New("access denied")
+
+	t.Run("plaintext", func(t *testing.T) {
+		t.Parallel()
+		data := writeConcurrentInspectFixture(t)
+		pr, err := NewParquetReader(t.Context(), bytes.NewReader(data), int64(len(data)), new(concurrentInspectRow), WithNP(1))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, pr.ReadStop(context.Background())) }()
+		runConcurrentPageInspection(t, pr, -1, deniedErr)
+	})
+
+	t.Run("encrypted footer with key retriever and hidden column", func(t *testing.T) {
+		t.Parallel()
+		data := writeConcurrentInspectFixture(t,
+			writer.WithFooterKey(footerKey, footerMeta),
+			writer.WithColumnEncrypted(columnpath.Path{"a"}),
+			writer.WithColumnEncrypted(columnpath.Path{"b"}, writer.ColumnKey(colKeyB, colMetaB)),
+			writer.WithColumnEncrypted(columnpath.Path{"c"}, writer.ColumnKey(colKeyC, colMetaC)),
+		)
+		retriever := func(_ context.Context, meta []byte) ([]byte, error) {
+			switch string(meta) {
+			case string(footerMeta):
+				return footerKey, nil
+			case string(colMetaB):
+				return colKeyB, nil
+			case string(colMetaC):
+				return nil, deniedErr
+			default:
+				return nil, nil
+			}
+		}
+		pr, err := NewParquetColumnReader(t.Context(), bytes.NewReader(data), int64(len(data)), WithNP(1), WithKeyRetriever(retriever))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, pr.ReadStop(context.Background())) }()
+		runConcurrentPageInspection(t, pr, 2, deniedErr)
+	})
+
+	t.Run("plaintext footer with deferred footer and column key resolution", func(t *testing.T) {
+		t.Parallel()
+		data := stripEncryptedColumnMetadata(t, writeConcurrentInspectFixture(t,
+			writer.WithFooterKey(footerKey, footerMeta),
+			writer.WithPlaintextFooter(true),
+			writer.WithColumnEncrypted(columnpath.Path{"a"}),
+			writer.WithColumnEncrypted(columnpath.Path{"b"}),
+			writer.WithColumnEncrypted(columnpath.Path{"c"}, writer.ColumnKey(colKeyC, colMetaC)),
+		), footerKey)
+		var sawFooterInspectCtx, sawColInspectCtx atomic.Bool
+		retriever := func(ctx context.Context, meta []byte) ([]byte, error) {
+			tag, _ := ctx.Value(inspectCtxTag{}).(string)
+			switch string(meta) {
+			case string(footerMeta):
+				// Return no key for the signing metadata at open so resolvedFooterKey stays empty until inspection.
+				return nil, nil
+			case "":
+				if strings.HasPrefix(tag, "worker-") {
+					sawFooterInspectCtx.Store(true)
+				}
+				return footerKey, nil
+			case string(colMetaC):
+				if strings.HasPrefix(tag, "worker-") {
+					sawColInspectCtx.Store(true)
+				}
+				return colKeyC, nil
+			default:
+				return nil, nil
+			}
+		}
+		openCtx := context.WithValue(t.Context(), inspectCtxTag{}, "open")
+		pr, err := NewParquetColumnReader(openCtx, bytes.NewReader(data), int64(len(data)), WithNP(1), WithKeyRetriever(retriever))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, pr.ReadStop(context.Background())) }()
+		require.Empty(t, pr.loadResolvedFooterKey())
+
+		runConcurrentPageInspection(t, pr, -1, deniedErr)
+		require.True(t, sawFooterInspectCtx.Load(), "footer key lookup should receive the inspection caller's context")
+		require.True(t, sawColInspectCtx.Load(), "column key lookup should receive the inspection caller's context")
+	})
+
+	t.Run("deferred footer key retries after canceled inspection", func(t *testing.T) {
+		t.Parallel()
+		data := stripEncryptedColumnMetadata(t, writeConcurrentInspectFixture(t,
+			writer.WithFooterKey(footerKey, footerMeta),
+			writer.WithPlaintextFooter(true),
+			writer.WithColumnEncrypted(columnpath.Path{"a"}),
+		), footerKey)
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		retriever := func(ctx context.Context, meta []byte) ([]byte, error) {
+			if string(meta) == string(footerMeta) {
+				return nil, nil
+			}
+			if ctx == canceledCtx {
+				cancel()
+				return nil, fmt.Errorf("lookup: %w", ctx.Err())
+			}
+			return footerKey, nil
+		}
+		pr, err := NewParquetColumnReader(t.Context(), bytes.NewReader(data), int64(len(data)), WithNP(1), WithKeyRetriever(retriever))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, pr.ReadStop(context.Background())) }()
+
+		_, err = pr.GetFirstDataPageHeader(canceledCtx, 0, 0)
+		require.ErrorIs(t, err, context.Canceled)
+
+		first, err := pr.GetFirstDataPageHeader(t.Context(), 0, 0)
+		require.NoError(t, err)
+		require.NotNil(t, first)
+		require.Equal(t, format.PageType_DATA_PAGE, first.PageType)
 	})
 }

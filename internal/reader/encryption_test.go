@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/apache/thrift/lib/go/thrift"
 	"github.com/stretchr/testify/require"
@@ -764,12 +765,12 @@ func TestKeyRetrieverCachesColumnKeyByMetadata(t *testing.T) {
 		},
 	}
 
-	got, err := pr.resolveColumnKey(chunk)
+	got, err := pr.resolveColumnKey(t.Context(), chunk)
 	require.NoError(t, err)
 	require.Equal(t, key, got)
 	got[0] = 'x'
 
-	got, err = pr.resolveColumnKey(chunk)
+	got, err = pr.resolveColumnKey(t.Context(), chunk)
 	require.NoError(t, err)
 	require.Equal(t, key, got)
 	require.Equal(t, int32(1), atomic.LoadInt32(&calls))
@@ -805,7 +806,7 @@ func TestKeyRetrieverCacheIsConcurrentSafe(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			got, err := pr.resolveColumnKey(chunk)
+			got, err := pr.resolveColumnKey(t.Context(), chunk)
 			if err != nil {
 				errs <- err
 				return
@@ -844,9 +845,9 @@ func TestKeyRetrieverCacheDoesNotRetryError(t *testing.T) {
 		},
 	}
 
-	_, err := pr.resolveColumnKey(chunk)
+	_, err := pr.resolveColumnKey(t.Context(), chunk)
 	require.ErrorIs(t, err, retrieverErr)
-	_, err = pr.resolveColumnKey(chunk)
+	_, err = pr.resolveColumnKey(t.Context(), chunk)
 	require.ErrorIs(t, err, retrieverErr)
 	require.Equal(t, int32(1), atomic.LoadInt32(&calls))
 }
@@ -900,7 +901,7 @@ func TestHiddenChunkError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := tt.pr.hiddenChunkError(chunk)
+			err := tt.pr.hiddenChunkError(t.Context(), chunk)
 			require.ErrorIs(t, err, tt.want)
 			require.ErrorContains(t, err, tt.msg)
 			if tt.want != ErrColumnKeyRequired {
@@ -1262,7 +1263,7 @@ func TestPageInspectionDecryptorErrors(t *testing.T) {
 		},
 	}
 
-	_, err := pr.pageInspectionDecryptor(nil, column, 0, 0)
+	_, err := pr.pageInspectionDecryptor(t.Context(), nil, column, 0, 0)
 	require.ErrorContains(t, err, "encrypted column missing file encryption algorithm")
 }
 
@@ -1287,7 +1288,7 @@ func TestPageInspectionDecryptorAADPrefixError(t *testing.T) {
 		},
 	}
 
-	_, err := pr.pageInspectionDecryptor(nil, column, 0, 0)
+	_, err := pr.pageInspectionDecryptor(t.Context(), nil, column, 0, 0)
 	require.ErrorContains(t, err, "AAD prefix is required")
 }
 
@@ -1498,7 +1499,7 @@ func TestPageInspectionDecryptorUsesRowGroupOrdinal(t *testing.T) {
 	}
 	rg := &format.RowGroup{Ordinal: int16Ptr(42)}
 
-	dec, err := pr.pageInspectionDecryptor(rg, column, 1, 2)
+	dec, err := pr.pageInspectionDecryptor(t.Context(), rg, column, 1, 2)
 	require.NoError(t, err)
 	require.NotNil(t, dec)
 	require.Equal(t, int16(42), dec.RowGroupOrdinal)
@@ -1562,15 +1563,15 @@ func TestEncryptionHelperErrors(t *testing.T) {
 	t.Parallel()
 
 	pr := &ParquetReader{}
-	_, err := pr.resolveColumnKey(&format.ColumnChunk{})
+	_, err := pr.resolveColumnKey(t.Context(), &format.ColumnChunk{})
 	require.ErrorContains(t, err, "column crypto metadata is required")
 
-	_, err = pr.resolveColumnKey(&format.ColumnChunk{
+	_, err = pr.resolveColumnKey(t.Context(), &format.ColumnChunk{
 		CryptoMetadata: &format.ColumnCryptoMetaData{},
 	})
 	require.ErrorContains(t, err, "unsupported column crypto metadata")
 
-	_, err = pr.resolveColumnKey(&format.ColumnChunk{
+	_, err = pr.resolveColumnKey(t.Context(), &format.ColumnChunk{
 		CryptoMetadata: &format.ColumnCryptoMetaData{
 			ENCRYPTION_WITH_COLUMN_KEY: &format.EncryptionWithColumnKey{PathInSchema: []string{"leaf"}},
 		},
@@ -1579,7 +1580,7 @@ func TestEncryptionHelperErrors(t *testing.T) {
 	require.ErrorIs(t, err, ErrColumnKeyRequired)
 
 	// A footer-key column reports the same condition, so it carries the same sentinel.
-	_, err = pr.resolveColumnKey(&format.ColumnChunk{
+	_, err = pr.resolveColumnKey(t.Context(), &format.ColumnChunk{
 		CryptoMetadata: &format.ColumnCryptoMetaData{
 			ENCRYPTION_WITH_FOOTER_KEY: format.NewEncryptionWithFooterKey(),
 		},
@@ -1590,7 +1591,7 @@ func TestEncryptionHelperErrors(t *testing.T) {
 	retrieverErr := fmt.Errorf("kms failure")
 	pr = &ParquetReader{}
 	applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(context.Context, []byte) ([]byte, error) { return nil, retrieverErr }))
-	_, err = pr.resolveColumnKey(&format.ColumnChunk{
+	_, err = pr.resolveColumnKey(t.Context(), &format.ColumnChunk{
 		CryptoMetadata: &format.ColumnCryptoMetaData{
 			ENCRYPTION_WITH_COLUMN_KEY: &format.EncryptionWithColumnKey{PathInSchema: []string{"leaf"}},
 		},
@@ -1634,10 +1635,10 @@ func TestOptionalKeyResolutionHelpers(t *testing.T) {
 		pr := &ParquetReader{}
 		applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(context.Context, []byte) ([]byte, error) { return key, nil }))
 
-		got, err := pr.resolveOptionalFooterKeyFromMetadata([]byte("meta"))
+		got, err := pr.resolveOptionalFooterKeyFromMetadata(t.Context(), []byte("meta"))
 		require.NoError(t, err)
 		require.Equal(t, key, got)
-		require.Equal(t, key, pr.resolvedFooterKey)
+		require.Equal(t, key, pr.loadResolvedFooterKey())
 	})
 
 	t.Run("footer key retriever returns empty", func(t *testing.T) {
@@ -1645,7 +1646,7 @@ func TestOptionalKeyResolutionHelpers(t *testing.T) {
 		pr := &ParquetReader{}
 		applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(context.Context, []byte) ([]byte, error) { return nil, nil }))
 
-		got, err := pr.resolveOptionalFooterKeyFromMetadata(nil)
+		got, err := pr.resolveOptionalFooterKeyFromMetadata(t.Context(), nil)
 		require.NoError(t, err)
 		require.Nil(t, got)
 	})
@@ -1656,21 +1657,21 @@ func TestOptionalKeyResolutionHelpers(t *testing.T) {
 		pr := &ParquetReader{}
 		applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(context.Context, []byte) ([]byte, error) { return nil, retrieverErr }))
 
-		_, err := pr.resolveOptionalFooterKeyFromMetadata(nil)
+		_, err := pr.resolveOptionalFooterKeyFromMetadata(t.Context(), nil)
 		require.ErrorIs(t, err, retrieverErr)
 		require.ErrorContains(t, err, "retrieve footer key")
 	})
 
 	t.Run("optional column key nil crypto", func(t *testing.T) {
 		t.Parallel()
-		_, err := (&ParquetReader{}).resolveOptionalColumnKey(&format.ColumnChunk{})
+		_, err := (&ParquetReader{}).resolveOptionalColumnKey(t.Context(), &format.ColumnChunk{})
 		require.ErrorContains(t, err, "column crypto metadata is required")
 	})
 
 	t.Run("optional column key unsupported", func(t *testing.T) {
 		t.Parallel()
 		chunk := &format.ColumnChunk{CryptoMetadata: &format.ColumnCryptoMetaData{}}
-		_, err := (&ParquetReader{}).resolveOptionalColumnKey(chunk)
+		_, err := (&ParquetReader{}).resolveOptionalColumnKey(t.Context(), chunk)
 		require.ErrorContains(t, err, "unsupported column crypto metadata")
 	})
 
@@ -1682,7 +1683,7 @@ func TestOptionalKeyResolutionHelpers(t *testing.T) {
 		chunk := &format.ColumnChunk{
 			CryptoMetadata: &format.ColumnCryptoMetaData{ENCRYPTION_WITH_FOOTER_KEY: format.NewEncryptionWithFooterKey()},
 		}
-		_, err := pr.resolveOptionalColumnKey(chunk)
+		_, err := pr.resolveOptionalColumnKey(t.Context(), chunk)
 		require.ErrorIs(t, err, retrieverErr)
 	})
 
@@ -1699,7 +1700,7 @@ func TestOptionalKeyResolutionHelpers(t *testing.T) {
 				},
 			},
 		}
-		got, err := pr.resolveOptionalColumnKey(chunk)
+		got, err := pr.resolveOptionalColumnKey(t.Context(), chunk)
 		require.NoError(t, err)
 		require.Equal(t, key, got)
 	})
@@ -1713,7 +1714,7 @@ func TestOptionalKeyResolutionHelpers(t *testing.T) {
 				ENCRYPTION_WITH_COLUMN_KEY: &format.EncryptionWithColumnKey{PathInSchema: []string{"leaf"}},
 			},
 		}
-		got, err := pr.resolveOptionalColumnKey(chunk)
+		got, err := pr.resolveOptionalColumnKey(t.Context(), chunk)
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})
@@ -1728,11 +1729,11 @@ func TestOptionalKeyResolutionHelpers(t *testing.T) {
 				ENCRYPTION_WITH_COLUMN_KEY: &format.EncryptionWithColumnKey{PathInSchema: []string{"leaf"}},
 			},
 		}
-		got, err := pr.resolveOptionalColumnKey(chunk)
+		got, err := pr.resolveOptionalColumnKey(t.Context(), chunk)
 		require.NoError(t, err)
 		require.Empty(t, got)
 
-		_, err = pr.resolveColumnKey(chunk)
+		_, err = pr.resolveColumnKey(t.Context(), chunk)
 		require.ErrorIs(t, err, retrieverErr)
 		require.ErrorContains(t, err, "retrieve column key for leaf")
 	})
@@ -2267,11 +2268,243 @@ func TestOptionalColumnKeyRetriesAfterCancellation(t *testing.T) {
 	chunk := &format.ColumnChunk{CryptoMetadata: &format.ColumnCryptoMetaData{
 		ENCRYPTION_WITH_COLUMN_KEY: &format.EncryptionWithColumnKey{KeyMetadata: []byte("kms")},
 	}}
-	require.NoError(t, pr.setContext(ctx))
-	_, err := pr.resolveOptionalColumnKey(chunk)
+	_, err := pr.resolveOptionalColumnKey(ctx, chunk)
 	require.ErrorIs(t, err, context.Canceled)
-	require.NoError(t, pr.setContext(t.Context()))
-	got, err := pr.resolveColumnKey(chunk)
+	got, err := pr.resolveColumnKey(t.Context(), chunk)
 	require.NoError(t, err)
 	require.Equal(t, key, got)
+}
+
+// doneNotifyContext closes notified the first time Done is called, letting tests synchronize on a waiter entering select.
+type doneNotifyContext struct {
+	context.Context
+	once     sync.Once
+	notified chan struct{}
+	err      atomic.Pointer[error]
+}
+
+func (c *doneNotifyContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.notified) })
+	return c.Context.Done()
+}
+
+func (c *doneNotifyContext) Err() error {
+	if p := c.err.Load(); p != nil {
+		return *p
+	}
+	return c.Context.Err()
+}
+
+type kmsTimeoutError struct {
+	requestID int
+}
+
+func (e *kmsTimeoutError) Error() string {
+	return fmt.Sprintf("kms request %d timed out", e.requestID)
+}
+
+func TestKeyRetrieverConcurrentCancellationDoesNotFailLiveCaller(t *testing.T) {
+	t.Parallel()
+
+	ctxA, cancelA := context.WithCancel(t.Context())
+	defer cancelA()
+	key := []byte("0123456789abcdef")
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	pr := &ParquetReader{}
+	applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(ctx context.Context, _ []byte) ([]byte, error) {
+		if ctx == ctxA {
+			close(entered)
+			<-release
+			cancelA()
+			return nil, ctx.Err()
+		}
+		return key, nil
+	}))
+	chunk := &format.ColumnChunk{CryptoMetadata: &format.ColumnCryptoMetaData{
+		ENCRYPTION_WITH_COLUMN_KEY: &format.EncryptionWithColumnKey{KeyMetadata: []byte("kms")},
+	}}
+
+	errA := make(chan error, 1)
+	go func() {
+		_, err := pr.resolveColumnKey(ctxA, chunk)
+		errA <- err
+	}()
+	<-entered
+
+	ctxB := &doneNotifyContext{Context: t.Context(), notified: make(chan struct{})}
+	resB := make(chan []byte, 1)
+	errB := make(chan error, 1)
+	go func() {
+		got, err := pr.resolveColumnKey(ctxB, chunk)
+		resB <- got
+		errB <- err
+	}()
+	<-ctxB.notified
+
+	close(release)
+	require.ErrorIs(t, <-errA, context.Canceled)
+	require.NoError(t, <-errB)
+	require.Equal(t, key, <-resB)
+}
+
+func TestKeyRetrieverWaiterHonorsOwnDeadline(t *testing.T) {
+	t.Parallel()
+
+	chunk := &format.ColumnChunk{CryptoMetadata: &format.ColumnCryptoMetaData{
+		ENCRYPTION_WITH_COLUMN_KEY: &format.EncryptionWithColumnKey{KeyMetadata: []byte("kms")},
+	}}
+
+	t.Run("unblocks while owner is still running", func(t *testing.T) {
+		t.Parallel()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		key := []byte("0123456789abcdef")
+		pr := &ParquetReader{}
+		applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(_ context.Context, _ []byte) ([]byte, error) {
+			close(entered)
+			<-release
+			return key, nil
+		}))
+
+		errA := make(chan error, 1)
+		go func() {
+			_, err := pr.resolveColumnKey(t.Context(), chunk)
+			errA <- err
+		}()
+		<-entered
+
+		ctxB, cancelB := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancelB()
+		_, err := pr.resolveColumnKey(ctxB, chunk)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotErrorIs(t, err, perr.ErrInvalidFile)
+
+		close(release)
+		require.NoError(t, <-errA)
+	})
+
+	t.Run("reports own deadline when owner cancels", func(t *testing.T) {
+		t.Parallel()
+		ctxA, cancelA := context.WithCancel(t.Context())
+		defer cancelA()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		pr := &ParquetReader{}
+		applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(ctx context.Context, _ []byte) ([]byte, error) {
+			close(entered)
+			<-release
+			cancelA()
+			return nil, ctx.Err()
+		}))
+
+		errA := make(chan error, 1)
+		go func() {
+			_, err := pr.resolveColumnKey(ctxA, chunk)
+			errA <- err
+		}()
+		<-entered
+
+		// Keep Done open so select wakes on entry.done, then mark ctxB expired to simulate a deadline expiring right as the owner cancels.
+		ctxB := &doneNotifyContext{Context: t.Context(), notified: make(chan struct{})}
+		errB := make(chan error, 1)
+		go func() {
+			_, err := pr.resolveColumnKey(ctxB, chunk)
+			errB <- err
+		}()
+		<-ctxB.notified
+		deadlineErr := context.DeadlineExceeded
+		ctxB.err.Store(&deadlineErr)
+		close(release)
+
+		require.ErrorIs(t, <-errA, context.Canceled)
+		err := <-errB
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("owner preserves retriever error when context ends", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		pr := &ParquetReader{}
+		applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(_ context.Context, _ []byte) ([]byte, error) {
+			cancel()
+			return nil, &kmsTimeoutError{requestID: 42}
+		}))
+
+		_, err := pr.resolveColumnKey(ctx, chunk)
+		var kmsErr *kmsTimeoutError
+		require.ErrorAs(t, err, &kmsErr)
+		require.Equal(t, 42, kmsErr.requestID)
+		require.ErrorContains(t, err, "kms request 42 timed out")
+	})
+
+	t.Run("already canceled caller fails deterministically before and after caching", func(t *testing.T) {
+		t.Parallel()
+		key := []byte("0123456789abcdef")
+		var calls atomic.Int32
+		pr := &ParquetReader{}
+		applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(_ context.Context, _ []byte) ([]byte, error) {
+			calls.Add(1)
+			return key, nil
+		}))
+
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := pr.resolveColumnKey(canceled, chunk)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Zero(t, calls.Load())
+
+		got, err := pr.resolveColumnKey(t.Context(), chunk)
+		require.NoError(t, err)
+		require.Equal(t, key, got)
+		require.Equal(t, int32(1), calls.Load())
+
+		for range 16 {
+			_, err = pr.resolveColumnKey(canceled, chunk)
+			require.ErrorIs(t, err, context.Canceled)
+		}
+		require.Equal(t, int32(1), calls.Load())
+	})
+
+	t.Run("waiter unblocks if owner panics", func(t *testing.T) {
+		t.Parallel()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var calls atomic.Int32
+		key := []byte("0123456789abcdef")
+		pr := &ParquetReader{}
+		applyReaderOptionsForTest(t, pr, WithKeyRetriever(func(_ context.Context, _ []byte) ([]byte, error) {
+			if calls.Add(1) == 1 {
+				close(entered)
+				<-release
+				panic("boom")
+			}
+			return key, nil
+		}))
+
+		panicked := make(chan any, 1)
+		go func() {
+			defer func() { panicked <- recover() }()
+			_, _ = pr.resolveColumnKey(t.Context(), chunk)
+		}()
+		<-entered
+
+		ctxB := &doneNotifyContext{Context: t.Context(), notified: make(chan struct{})}
+		resB := make(chan []byte, 1)
+		errB := make(chan error, 1)
+		go func() {
+			got, err := pr.resolveColumnKey(ctxB, chunk)
+			resB <- got
+			errB <- err
+		}()
+		<-ctxB.notified
+		close(release)
+
+		require.Equal(t, "boom", <-panicked)
+		require.NoError(t, <-errB)
+		require.Equal(t, key, <-resB)
+	})
 }

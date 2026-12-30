@@ -29,7 +29,7 @@ func (pr *ParquetReader) readEncryptedFooter(size uint32) error {
 		return fmt.Errorf("encrypted footer section missing encrypted footer")
 	}
 
-	key, err := pr.resolveFooterKeyFromMetadata(fileCrypto.GetKeyMetadata())
+	key, err := pr.resolveFooterKeyFromMetadata(pr.context(), fileCrypto.GetKeyMetadata())
 	if err != nil {
 		return fmt.Errorf("resolve footer key: %w", err)
 	}
@@ -89,7 +89,7 @@ func (pr *ParquetReader) verifyPlaintextFooter(section []byte) error {
 	if err != nil {
 		return fmt.Errorf("read signed plaintext footer: %w", err)
 	}
-	key, err := pr.resolveOptionalFooterKeyFromMetadata(footer.GetFooterSigningKeyMetadata())
+	key, err := pr.resolveOptionalFooterKeyFromMetadata(pr.context(), footer.GetFooterSigningKeyMetadata())
 	if err != nil {
 		return fmt.Errorf("resolve footer signing key: %w", err)
 	}
@@ -166,7 +166,7 @@ func (pr *ParquetReader) decryptEncryptedColumnMetadataChunk(chunk *format.Colum
 	if chunk == nil || !chunk.IsSetEncryptedColumnMetadata() {
 		return nil
 	}
-	key, err := pr.resolveOptionalColumnKey(chunk)
+	key, err := pr.resolveOptionalColumnKey(pr.context(), chunk)
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func (pr *ParquetReader) decryptEncryptedColumnMetadataChunk(chunk *format.Colum
 		if chunk.MetaData != nil || hiddenChunk(chunk) {
 			return nil
 		}
-		_, err := pr.resolveColumnKey(chunk)
+		_, err := pr.resolveColumnKey(pr.context(), chunk)
 		return err
 	}
 	// Resolve the AAD only once a key exists, so projections without keys need no

@@ -111,7 +111,7 @@ func (b *baseReader) DecodeStatisticsMinMax(se *format.SchemaElement, stats *for
 	return b.pr.DecodeStatisticsMinMax(se, stats)
 }
 
-// GetAllPageHeaders returns all page headers in the specified column chunk. If the chunk is broken, it returns the headers it could read, as stored, with a [ColumnChunkError] or [PageError].
+// GetAllPageHeaders returns all page headers in the specified column chunk; safe to call concurrently with GetFirstDataPageHeader, ReadDictionaryPageValues, and other GetAllPageHeaders calls, but not with any other method. If the chunk is broken, it returns the headers it could read, as stored, with a [ColumnChunkError] or [PageError].
 func (b *baseReader) GetAllPageHeaders(ctx context.Context, rowGroupIndex, columnChunkIndex int32) ([]PageHeaderInfo, error) {
 	infos, err := b.pr.GetAllPageHeaders(ctx, int(rowGroupIndex), int(columnChunkIndex))
 	if err != nil && len(infos) == 0 {
@@ -124,7 +124,7 @@ func (b *baseReader) GetAllPageHeaders(ctx context.Context, rowGroupIndex, colum
 	return out, err
 }
 
-// GetFirstDataPageHeader returns the first data page header in the specified column chunk. If the chunk is broken, it returns that header, as stored, or nil if it could not read it, with a [ColumnChunkError] or [PageError].
+// GetFirstDataPageHeader returns the first data page header in the specified column chunk; safe to call concurrently with GetAllPageHeaders, ReadDictionaryPageValues, and other GetFirstDataPageHeader calls, but not with any other method. If the chunk is broken, it returns that header, as stored, or nil if it could not read it, with a [ColumnChunkError] or [PageError].
 func (b *baseReader) GetFirstDataPageHeader(ctx context.Context, rowGroupIndex, columnChunkIndex int32) (*PageHeaderInfo, error) {
 	info, err := b.pr.GetFirstDataPageHeader(ctx, int(rowGroupIndex), int(columnChunkIndex))
 	if info == nil {
@@ -134,7 +134,7 @@ func (b *baseReader) GetFirstDataPageHeader(ctx context.Context, rowGroupIndex, 
 	return &out, err
 }
 
-// ReadDictionaryPageValues reads and decodes dictionary values for the specified column chunk, returning an error if the chunk has no dictionary page. As a chunk need not have one, that error does not match ErrInvalidFile. A broken chunk gives a [ColumnChunkError], [PageError] or [ChecksumError], and malformed text with WithEnforceUTF8(true) a [TextError].
+// ReadDictionaryPageValues reads and decodes dictionary values for the specified column chunk, returning an error if the chunk has no dictionary page; safe to call concurrently with GetAllPageHeaders, GetFirstDataPageHeader, and other ReadDictionaryPageValues calls, but not with any other method. As a chunk need not have one, that error does not match ErrInvalidFile. A broken chunk gives a [ColumnChunkError], [PageError] or [ChecksumError], and malformed text with WithEnforceUTF8(true) a [TextError].
 func (b *baseReader) ReadDictionaryPageValues(ctx context.Context, rowGroupIndex, columnChunkIndex int32) ([]any, error) {
 	return b.pr.ReadDictionaryPageValues(ctx, int(rowGroupIndex), int(columnChunkIndex))
 }

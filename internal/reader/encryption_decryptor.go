@@ -45,13 +45,13 @@ func (pr *ParquetReader) configurePageDecryptorWithKeyRequirement(cbt *ColumnBuf
 	if algorithm == nil {
 		return fmt.Errorf("encrypted column missing file encryption algorithm")
 	}
-	key, err := pr.resolveOptionalColumnKey(cbt.ChunkHeader)
+	key, err := pr.resolveOptionalColumnKey(cbt.context(), cbt.ChunkHeader)
 	if err != nil {
 		return fmt.Errorf("resolve column key: %w", err)
 	}
 	if len(key) == 0 {
 		if requireKey {
-			_, err := pr.resolveColumnKey(cbt.ChunkHeader)
+			_, err := pr.resolveColumnKey(cbt.context(), cbt.ChunkHeader)
 			return fmt.Errorf("require column key: %w", err)
 		}
 		return nil
@@ -85,7 +85,7 @@ func (pr *ParquetReader) requirePageDecryptor(cbt *ColumnBufferType) error {
 	if cbt == nil || cbt.ChunkHeader == nil || cbt.ChunkHeader.GetCryptoMetadata() == nil || cbt.PageReadOptions.Decryptor != nil {
 		return nil
 	}
-	if _, err := pr.resolveColumnKey(cbt.ChunkHeader); err != nil {
+	if _, err := pr.resolveColumnKey(cbt.context(), cbt.ChunkHeader); err != nil {
 		return fmt.Errorf("require column key: %w", err)
 	}
 	return nil

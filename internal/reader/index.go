@@ -162,7 +162,7 @@ func (pr *ParquetReader) readIndexBytes(ctx context.Context, column *format.Colu
 	if err != nil {
 		return nil, fmt.Errorf("footer AAD: %w", err)
 	}
-	key, err := pr.resolveColumnKey(column)
+	key, err := pr.resolveColumnKey(ctx, column)
 	if err != nil {
 		return nil, fmt.Errorf("resolve column key: %w", err)
 	}

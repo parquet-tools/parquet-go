@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	"github.com/parquet-tools/parquet-go/format"
 	"github.com/parquet-tools/parquet-go/internal/common"
@@ -18,8 +19,7 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
-// ParquetReader reads parquet files. No method is safe for concurrent use, including reads,
-// skips, inspection, Reset and ReadStop; WithNP sets internal parallelism only.
+// ParquetReader reads parquet files; only GetAllPageHeaders, GetFirstDataPageHeader, and ReadDictionaryPageValues are safe to call concurrently with each other, while all other operations must be serialized and WithNP sets internal parallelism only.
 type ParquetReader struct {
 	byteSlices    bool
 	enforceUTF8   bool
@@ -65,7 +65,7 @@ type ParquetReader struct {
 
 	// Encryption options.
 	footerKey         []byte
-	resolvedFooterKey []byte
+	resolvedFooterKey atomic.Pointer[[]byte]
 	aadPrefix         []byte
 	keyRetriever      KeyRetriever
 	columnKeys        []columnKeyOption
@@ -217,7 +217,7 @@ func (pr *ParquetReader) initSchema(obj any) error {
 	return pr.useSchema(pr.context(), sh, objType)
 }
 
-// SetSchemaHandlerFromJSON installs the reader schema using the latest operation's context values, restarts at row zero, and clears ObjType and [ErrResetRequired]. A rejected schema leaves the reader unchanged.
+// SetSchemaHandlerFromJSON installs the reader schema using the latest operation's context values (excluding GetFirstDataPageHeader, GetAllPageHeaders, and ReadDictionaryPageValues), restarts at row zero, and clears ObjType and [ErrResetRequired]; a rejected schema leaves the reader unchanged.
 func (pr *ParquetReader) SetSchemaHandlerFromJSON(jsonSchema string) error {
 	return pr.setSchemaHandlerFromJSON(context.WithoutCancel(pr.context()), jsonSchema)
 }
