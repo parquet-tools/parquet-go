@@ -67,7 +67,6 @@ func (pw *ParquetWriter) WriteStop(ctx context.Context) (retErr error) {
 	}
 	ts := thrift.NewTSerializer()
 	ts.Protocol = thrift.NewTCompactProtocolFactoryConf(&thrift.TConfiguration{}).GetProtocol(ts.Transport)
-	pw.RenameSchema()
 
 	if err = pw.writeColumnIndexes(ts); err != nil {
 		return fmt.Errorf("write column indexes: %w", err)

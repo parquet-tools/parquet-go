@@ -468,6 +468,21 @@ func TestBaseWriter(t *testing.T) {
 			cancel()
 			require.ErrorIs(t, w.CloseContext(canceled), context.Canceled)
 			require.Len(t, w.Footer().RowGroups, 2)
+
+			// Schema elements keep Parquet file names before and after Close, so reusing them preserves names.
+			schemaElems := w.Schema().SchemaElements
+			require.Equal(t, w.Footer().Schema[0].Name, schemaElems[0].Name)
+			require.Equal(t, "id", schemaElems[1].Name)
+			require.Equal(t, "name", schemaElems[2].Name)
+			var copyBuf bytes.Buffer
+			copyWriter, err := parquet.NewWriter[any](ctx, &copyBuf, parquet.WithSchema(schemaElems))
+			require.NoError(t, err)
+			require.NoError(t, copyWriter.Write(ctx, map[string]any{"Id": int64(3), "Name": "copied"}))
+			require.NoError(t, copyWriter.Close())
+			require.Equal(t, schemaElems[0].Name, copyWriter.Footer().Schema[0].Name)
+			require.Equal(t, "id", copyWriter.Footer().Schema[1].Name)
+			require.Equal(t, "name", copyWriter.Footer().Schema[2].Name)
+			require.Equal(t, []testRow{{ID: 3, Name: "copied"}}, readTestRows(t, copyBuf.Bytes()))
 			require.Equal(t, []testRow{{ID: 1, Name: "n"}, {ID: 2, Name: "n"}}, readTestRows(t, out.Bytes()))
 
 			// Close is idempotent once the footer is written.

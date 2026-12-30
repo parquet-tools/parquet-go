@@ -2,6 +2,7 @@ package marshal
 
 import (
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestDecodeJSONRow(t *testing.T) {
 		{"numbers", `[18446744073709551615,1.234567890123456789,1e1000]`, []any{json.Number("18446744073709551615"), json.Number("1.234567890123456789"), json.Number("1e1000")}, false},
 		{"nested numbers", `{"a":[{"n":9007199254740993}]}`, map[string]any{"a": []any{map[string]any{"n": json.Number("9007199254740993")}}}, false},
 		{"duplicate names", `{"n":1,"n":2}`, map[string]any{"n": json.Number("2")}, false},
-		{"first row only", `{"n":1} {"n":2}`, map[string]any{"n": json.Number("1")}, false},
+		{"trailing whitespace", "{\"n\":1} \t\r\n", map[string]any{"n": json.Number("1")}, false},
 		{"null", `null`, nil, false},
 		{"boolean", `true`, true, false},
 	}
@@ -43,11 +44,38 @@ func TestDecodeJSONRow(t *testing.T) {
 			}
 		})
 	}
-	for _, row := range []any{42, `{"n":`, `1e`, "", "\ufeff{\"n\":1}"} {
+	badInputs := []any{
+		42,
+		JSONRow{},
+		&JSONRow{},
+		`{"n":`,
+		`1e`,
+		"",
+		"   \t\r\n",
+		"\ufeff{\"n\":1}",
+		`{"n":1}{"n":2}`,
+		`{"n":1} {"n":2}`,
+		`{"n":1} trailing`,
+		`{"n":1} null`,
+		`{"n":1} 42`,
+		`{"n":1} true`,
+		`{"n":1} [1]`,
+		`{"n":1},`,
+		"{\"n\":1}\xff",
+	}
+	var cases []any
+	for _, row := range badInputs {
+		cases = append(cases, row)
+		if s, ok := row.(string); ok {
+			cases = append(cases, []byte(s))
+		}
+	}
+	for _, input := range cases {
 		for _, enabled := range []bool{false, true} {
 			decoder := jsonRowDecoder{enforceUTF8: enabled}
-			got, err := decoder.decode(row)
-			require.Error(t, err)
+			got, err := decoder.decode(input)
+			require.Error(t, err, "input=%#v enforceUTF8=%v", input, enabled)
+			require.NotErrorIs(t, err, io.EOF, "input=%#v enforceUTF8=%v", input, enabled)
 			require.Nil(t, got)
 		}
 	}
@@ -56,15 +84,18 @@ func TestDecodeJSONRow(t *testing.T) {
 func TestJSONRowDecoderReuse(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		decoder := jsonRowDecoder{enforceUTF8: enabled}
-		first, err := decoder.decode(`{"n":9007199254740993,"text":"first"} {"ignored":true}`)
+		first, err := decoder.decode(`{"n":9007199254740993,"text":"first"}`)
 		require.NoError(t, err)
+		got, err := decoder.decode(`{"n":1} {"ignored":true}`)
+		require.Error(t, err)
+		require.Nil(t, got)
 		raw := []byte(`{"n":2,"n":3,"text":"second"}`)
 		second, err := decoder.decode(raw)
 		require.NoError(t, err)
 		for i := range raw {
 			raw[i] = 'x'
 		}
-		got, err := decoder.decode(`{"broken":`)
+		got, err = decoder.decode(`{"broken":`)
 		require.Error(t, err)
 		require.Nil(t, got)
 		long := strings.Repeat("你好", 1024)

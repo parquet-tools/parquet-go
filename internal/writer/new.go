@@ -249,7 +249,13 @@ func (pw *ParquetWriter) initSchema() error {
 	if pw.SchemaHandler != nil {
 		// The handler is the writer's own copy, so options resolve against the names the file gets.
 		schema.UseSpecNames(pw.SchemaHandler)
-		// Keep the old schema intact until replacement succeeds.
+		infos := schema.Infos(pw.SchemaHandler)
+		for i, se := range pw.SchemaHandler.SchemaElements {
+			if se != nil && i < len(infos) && infos[i] != nil {
+				se.Name = infos[i].ExName
+			}
+		}
+		// Keep the old schema intact until replacement succeeds; elements already carry their file names, so Close never mutates them.
 		pw.Footer.Schema = slices.Clone(pw.SchemaHandler.SchemaElements)
 	}
 	if err := pw.validateSchemaForWrite(); err != nil {
