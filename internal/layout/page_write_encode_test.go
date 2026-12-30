@@ -86,77 +86,93 @@ func TestEncodingValues_ByteStreamSplit_UnsupportedType(t *testing.T) {
 	require.Contains(t, err.Error(), "BYTE_STREAM_SPLIT")
 }
 
-func TestComputeLevelHistograms_NilDataTable(t *testing.T) {
+func tablePageSlice(tbl *Table) pageSlice {
+	if tbl == nil {
+		return pageSlice{}
+	}
+	buf := tableToBuffer(tbl)
+	return pageSlice{buf: buf, start: 0, end: buf.Len()}
+}
+
+func TestComputeLevelHistograms_NilBuffer(t *testing.T) {
 	page := &Page{}
-	page.computeLevelHistograms(nil) // must not panic
+	page.computeLevelHistograms(pageSlice{}) // must not panic
 	require.Nil(t, page.DefinitionLevelHistogram)
 	require.Nil(t, page.RepetitionLevelHistogram)
 }
 
 func TestComputeLevelHistograms_DefinitionLevels(t *testing.T) {
 	int32Type := format.Type_INT32
-	page := &Page{
-		Schema: &format.SchemaElement{Type: &int32Type},
-		DataTable: &Table{
-			MaxDefinitionLevel: 1,
-			MaxRepetitionLevel: 0,
-			DefinitionLevels:   []int32{0, 1, 1, 0, 1},
-			RepetitionLevels:   []int32{0, 0, 0, 0, 0},
-			Values:             []any{nil, "a", "b", nil, "c"},
-		},
-	}
-	page.computeLevelHistograms(page.DataTable.Values)
+	page := &Page{Schema: &format.SchemaElement{Type: &int32Type}}
+	slice := tablePageSlice(&Table{
+		MaxDefinitionLevel: 1,
+		MaxRepetitionLevel: 0,
+		DefinitionLevels:   []int32{0, 1, 1, 0, 1},
+		RepetitionLevels:   []int32{0, 0, 0, 0, 0},
+		Values:             []any{nil, "a", "b", nil, "c"},
+	})
+	page.computeLevelHistograms(slice)
 	require.Equal(t, []int64{2, 3}, page.DefinitionLevelHistogram)
 	require.Nil(t, page.RepetitionLevelHistogram)
 }
 
 func TestComputeLevelHistograms_RepetitionLevels(t *testing.T) {
 	int32Type := format.Type_INT32
-	page := &Page{
-		Schema: &format.SchemaElement{Type: &int32Type},
-		DataTable: &Table{
-			MaxDefinitionLevel: 0,
-			MaxRepetitionLevel: 1,
-			DefinitionLevels:   []int32{0, 0, 0},
-			RepetitionLevels:   []int32{0, 1, 0},
-			Values:             []any{nil, nil, nil},
-		},
-	}
-	page.computeLevelHistograms(page.DataTable.Values)
+	page := &Page{Schema: &format.SchemaElement{Type: &int32Type}}
+	slice := tablePageSlice(&Table{
+		MaxDefinitionLevel: 0,
+		MaxRepetitionLevel: 1,
+		DefinitionLevels:   []int32{0, 0, 0},
+		RepetitionLevels:   []int32{0, 1, 0},
+		Values:             []any{nil, nil, nil},
+	})
+	page.computeLevelHistograms(slice)
 	require.Nil(t, page.DefinitionLevelHistogram)
 	require.Equal(t, []int64{2, 1}, page.RepetitionLevelHistogram)
 }
 
 func TestComputeLevelHistograms_ByteArrayUnencodedBytes(t *testing.T) {
 	byteArrayType := format.Type_BYTE_ARRAY
-	page := &Page{
-		Schema: &format.SchemaElement{Type: &byteArrayType},
-		DataTable: &Table{
-			MaxDefinitionLevel: 1,
-			MaxRepetitionLevel: 0,
-			DefinitionLevels:   []int32{1, 1, 0},
-			RepetitionLevels:   []int32{0, 0, 0},
-			Values:             []any{"hello", "world", nil},
-		},
-	}
-	page.computeLevelHistograms(page.DataTable.Values)
+	page := &Page{Schema: &format.SchemaElement{Type: &byteArrayType}}
+	slice := tablePageSlice(&Table{
+		MaxDefinitionLevel: 1,
+		MaxRepetitionLevel: 0,
+		DefinitionLevels:   []int32{1, 1, 0},
+		RepetitionLevels:   []int32{0, 0, 0},
+		Values:             []any{"hello", "world", nil},
+	})
+	page.computeLevelHistograms(slice)
 	require.NotNil(t, page.UnencodedByteArrayDataBytes)
 	require.Equal(t, int64(10), *page.UnencodedByteArrayDataBytes) // "hello"=5 + "world"=5
 }
 
+func TestComputeLevelHistograms_RequiredByteArrayOmittedDL(t *testing.T) {
+	byteArrayType := format.Type_BYTE_ARRAY
+	buf := NewEmptyTableBuffer()
+	buf.Schema = &format.SchemaElement{Type: &byteArrayType}
+	buf.MaxDefinitionLevel = 0
+	buf.MaxRepetitionLevel = 0
+	buf.Append("hello", 0, 0)
+	buf.Append("world!", 0, 0)
+
+	page := &Page{Schema: buf.Schema}
+	page.computeLevelHistograms(pageSlice{buf: buf, start: 0, end: buf.Len()})
+	require.Equal(t, int64(2), page.NumRows)
+	require.NotNil(t, page.UnencodedByteArrayDataBytes)
+	require.Equal(t, int64(11), *page.UnencodedByteArrayDataBytes)
+}
+
 func TestComputeLevelHistograms_ByteArrayBytesValue(t *testing.T) {
 	byteArrayType := format.Type_BYTE_ARRAY
-	page := &Page{
-		Schema: &format.SchemaElement{Type: &byteArrayType},
-		DataTable: &Table{
-			MaxDefinitionLevel: 1,
-			MaxRepetitionLevel: 0,
-			DefinitionLevels:   []int32{1},
-			RepetitionLevels:   []int32{0},
-			Values:             []any{[]byte{0xAA, 0xBB, 0xCC}},
-		},
-	}
-	page.computeLevelHistograms(page.DataTable.Values)
+	page := &Page{Schema: &format.SchemaElement{Type: &byteArrayType}}
+	slice := tablePageSlice(&Table{
+		MaxDefinitionLevel: 1,
+		MaxRepetitionLevel: 0,
+		DefinitionLevels:   []int32{1},
+		RepetitionLevels:   []int32{0},
+		Values:             []any{[]byte{0xAA, 0xBB, 0xCC}},
+	})
+	page.computeLevelHistograms(slice)
 	require.NotNil(t, page.UnencodedByteArrayDataBytes)
 	require.Equal(t, int64(3), *page.UnencodedByteArrayDataBytes)
 }
@@ -208,11 +224,11 @@ func TestSetPageStatistics_EncodeError(t *testing.T) {
 	require.Contains(t, err.Error(), "encode page min statistic")
 }
 
-// newDataTablePage builds a simple all-present data page for compression tests.
-func newDataTablePage(typ format.Type, enc format.Encoding, values []any) *Page {
+// newDataPageAndSlice builds a simple all-present data page and pageSlice for compression tests.
+func newDataPageAndSlice(typ format.Type, enc format.Encoding, values []any) (*Page, pageSlice) {
 	page := newPageWithEncoding(typ, enc)
 	n := len(values)
-	page.DataTable = &Table{
+	tbl := &Table{
 		Path:               []string{"test_col"},
 		Values:             values,
 		DefinitionLevels:   make([]int32, n),
@@ -220,73 +236,81 @@ func newDataTablePage(typ format.Type, enc format.Encoding, values []any) *Page 
 		MaxDefinitionLevel: 0,
 		MaxRepetitionLevel: 0,
 	}
-	return page
+	return page, tablePageSlice(tbl)
 }
 
 func TestDataPageCompress_EncodingError(t *testing.T) {
-	page := newDataTablePage(format.Type_BYTE_ARRAY, format.Encoding_DELTA_BINARY_PACKED, []any{"a"})
-	_, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	page, slice := newDataPageAndSlice(format.Type_BYTE_ARRAY, format.Encoding_DELTA_BINARY_PACKED, []any{"a"})
+	_, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "encode data page values")
 }
 
 func TestDataPageCompress_RepetitionLevels(t *testing.T) {
-	page := newDataTablePage(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1), int32(2)})
-	page.DataTable.MaxDefinitionLevel = 1
-	page.DataTable.MaxRepetitionLevel = 1
-	page.DataTable.DefinitionLevels = []int32{1, 1}
-	page.DataTable.RepetitionLevels = []int32{0, 1}
+	page := newPageWithEncoding(format.Type_INT32, format.Encoding_PLAIN)
+	slice := tablePageSlice(&Table{
+		Path:               []string{"test_col"},
+		Values:             []any{int32(1), int32(2)},
+		MaxDefinitionLevel: 1,
+		MaxRepetitionLevel: 1,
+		DefinitionLevels:   []int32{1, 1},
+		RepetitionLevels:   []int32{0, 1},
+	})
 
-	buf, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	buf, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, buf)
 }
 
 func TestDataPageCompress_CompressError(t *testing.T) {
-	page := newDataTablePage(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1)})
-	_, err := page.dataPageCompress(format.CompressionCodec(9999), nil)
+	page, slice := newDataPageAndSlice(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1)})
+	_, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec(9999), nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "compress data page")
 }
 
 func TestDataPageCompress_StatisticsError(t *testing.T) {
-	page := newDataTablePage(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1)})
+	page, slice := newDataPageAndSlice(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1)})
 	page.MaxVal = "bad" // encoding of values succeeds, but stats encoding fails
-	_, err := page.dataPageCompress(format.CompressionCodec_UNCOMPRESSED, nil)
+	_, err := page.dataPageCompress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "set page statistics")
 }
 
 func TestDataPageV2Compress_EncodingError(t *testing.T) {
-	page := newDataTablePage(format.Type_BYTE_ARRAY, format.Encoding_DELTA_BINARY_PACKED, []any{"a"})
-	_, _, _, err := page.dataPageV2Compress(format.CompressionCodec_UNCOMPRESSED, nil)
+	page, slice := newDataPageAndSlice(format.Type_BYTE_ARRAY, format.Encoding_DELTA_BINARY_PACKED, []any{"a"})
+	_, _, _, err := page.dataPageV2Compress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "encode v2 page values")
 }
 
 func TestDataPageV2Compress_CompressError(t *testing.T) {
-	page := newDataTablePage(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1)})
-	_, _, _, err := page.dataPageV2Compress(format.CompressionCodec(9999), nil)
+	page, slice := newDataPageAndSlice(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1)})
+	_, _, _, err := page.dataPageV2Compress(slice, slice.len(), format.CompressionCodec(9999), nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "compress v2 page")
 }
 
 func TestDataPageV2Compress_StatisticsError(t *testing.T) {
-	page := newDataTablePage(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1)})
+	page, slice := newDataPageAndSlice(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1)})
 	page.MaxVal = "bad"
-	_, _, _, err := page.dataPageV2Compress(format.CompressionCodec_UNCOMPRESSED, nil)
+	_, _, _, err := page.dataPageV2Compress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "set v2 page statistics")
 }
 
 func TestDataPageV2Compress_RepetitionLevels(t *testing.T) {
-	page := newDataTablePage(format.Type_INT32, format.Encoding_PLAIN, []any{int32(1), int32(2)})
-	page.DataTable.MaxDefinitionLevel = 1
-	page.DataTable.MaxRepetitionLevel = 1
-	page.DataTable.DefinitionLevels = []int32{1, 1}
-	page.DataTable.RepetitionLevels = []int32{0, 1}
+	page := newPageWithEncoding(format.Type_INT32, format.Encoding_PLAIN)
+	slice := tablePageSlice(&Table{
+		Path:               []string{"test_col"},
+		Values:             []any{int32(1), int32(2)},
+		MaxDefinitionLevel: 1,
+		MaxRepetitionLevel: 1,
+		DefinitionLevels:   []int32{1, 1},
+		RepetitionLevels:   []int32{0, 1},
+	})
 
-	rBuf, dBuf, vBuf, err := page.dataPageV2Compress(format.CompressionCodec_UNCOMPRESSED, nil)
+	rBuf, dBuf, vBuf, err := page.dataPageV2Compress(slice, slice.len(), format.CompressionCodec_UNCOMPRESSED, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, rBuf)
 	require.NotEmpty(t, dBuf)
@@ -333,67 +357,35 @@ func TestSetPageStatistics_ByteArrayStripsLengthPrefix(t *testing.T) {
 	require.Equal(t, []byte("xyz"), stats.MaxValue)
 }
 
-// TestComputeLevelHistogramsOmitsUnmeasuredByteArray pins that values not aligned with the page's
-// levels publish no byte-array statistic rather than zero.
-func TestComputeLevelHistogramsOmitsUnmeasuredByteArray(t *testing.T) {
-	newPage := func() *Page {
-		page := NewDataPage()
-		page.Schema = &format.SchemaElement{Type: common.ToPtr(format.Type_BYTE_ARRAY), Name: "s"}
-		page.DataTable = &Table{
-			Values:             []any{"aaaa", "bb"},
-			DefinitionLevels:   []int32{1, 1},
-			RepetitionLevels:   []int32{0, 0},
-			MaxDefinitionLevel: 1,
-		}
-		return page
-	}
-
-	measured := newPage()
-	measured.computeLevelHistograms(measured.DataTable.Values)
-	require.NotNil(t, measured.UnencodedByteArrayDataBytes)
-	require.Equal(t, int64(6), *measured.UnencodedByteArrayDataBytes)
-
-	for name, values := range map[string][]any{
-		"nil":   nil,
-		"short": {"aaaa"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			page := newPage()
-			page.computeLevelHistograms(values)
-			require.Nil(t, page.UnencodedByteArrayDataBytes)
-		})
-	}
-}
-
 // TestComputeLevelHistograms_OmitStats pins that omitstats skips only the byte-array walk, as the
 // offset index and null-page detection need the rest.
 func TestComputeLevelHistograms_OmitStats(t *testing.T) {
 	byteArrayType := format.Type_BYTE_ARRAY
+	slice := tablePageSlice(&Table{
+		MaxDefinitionLevel: 1,
+		MaxRepetitionLevel: 0,
+		DefinitionLevels:   []int32{1, 1, 0},
+		RepetitionLevels:   []int32{0, 0, 0},
+		Values:             []any{"ab", "cde", nil},
+	})
 	newPage := func(omitStats bool) *Page {
 		info := &schema.Tag{}
 		info.OmitStats = omitStats
 		return &Page{
 			Schema: &format.SchemaElement{Type: &byteArrayType},
 			Info:   info,
-			DataTable: &Table{
-				MaxDefinitionLevel: 1,
-				MaxRepetitionLevel: 0,
-				DefinitionLevels:   []int32{1, 1, 0},
-				RepetitionLevels:   []int32{0, 0, 0},
-				Values:             []any{"ab", "cde", nil},
-			},
 		}
 	}
 
 	measured := newPage(false)
-	measured.computeLevelHistograms(measured.DataTable.Values)
+	measured.computeLevelHistograms(slice)
 	require.NotNil(t, measured.UnencodedByteArrayDataBytes)
 	require.Equal(t, int64(5), *measured.UnencodedByteArrayDataBytes)
 	require.Equal(t, int64(3), measured.NumRows)
 	require.Equal(t, []int64{1, 2}, measured.DefinitionLevelHistogram)
 
 	omitted := newPage(true)
-	omitted.computeLevelHistograms(omitted.DataTable.Values)
+	omitted.computeLevelHistograms(slice)
 	require.Nil(t, omitted.UnencodedByteArrayDataBytes)
 	require.Equal(t, int64(3), omitted.NumRows, "the offset index counts rows either way")
 	require.Equal(t, []int64{1, 2}, omitted.DefinitionLevelHistogram, "all-null detection reads this")

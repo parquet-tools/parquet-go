@@ -67,56 +67,62 @@ func (page *Page) EncodingValues(valuesBuf []any) ([]byte, error) {
 	}
 }
 
-// computeLevelHistograms keeps the row count, level histograms and byte-array size for the indexes
-// past DataTable's release; values must align with DataTable.DefinitionLevels.
-func (page *Page) computeLevelHistograms(values []any) {
-	if page.DataTable == nil {
+// computeLevelHistograms keeps the row count, level histograms and byte-array size for the indexes.
+func (page *Page) computeLevelHistograms(slice pageSlice) {
+	if slice.buf == nil {
 		return
 	}
-	// A row starts at every repetition-level-0 entry. When the column is not
-	// repeated every entry is its own row, so the entry count is the row count.
-	if page.DataTable.MaxRepetitionLevel == 0 {
-		page.NumRows = int64(len(page.DataTable.DefinitionLevels))
+	ln := slice.len()
+	maxDL := slice.buf.MaxDefinitionLevel
+	maxRL := slice.buf.MaxRepetitionLevel
+
+	if maxRL == 0 {
+		page.NumRows = int64(ln)
 	} else {
+		page.RepetitionLevelHistogram = make([]int64, maxRL+1)
 		var rows int64
-		for _, rl := range page.DataTable.RepetitionLevels {
-			if rl == 0 {
-				rows++
+		_ = slice.forEachChunk(func(_ int, _ []any, _, rls []int32) error {
+			for _, rl := range rls {
+				if rl == 0 {
+					rows++
+				}
+				page.RepetitionLevelHistogram[rl]++
 			}
-		}
+			return nil
+		})
 		page.NumRows = rows
 	}
-	if page.DataTable.MaxDefinitionLevel > 0 {
-		page.DefinitionLevelHistogram = make([]int64, page.DataTable.MaxDefinitionLevel+1)
-		for _, dl := range page.DataTable.DefinitionLevels {
-			page.DefinitionLevelHistogram[dl]++
-		}
+
+	if maxDL > 0 {
+		page.DefinitionLevelHistogram = make([]int64, maxDL+1)
+		_ = slice.forEachChunk(func(_ int, _ []any, dls, _ []int32) error {
+			for _, dl := range dls {
+				page.DefinitionLevelHistogram[dl]++
+			}
+			return nil
+		})
 	}
-	if page.DataTable.MaxRepetitionLevel > 0 {
-		page.RepetitionLevelHistogram = make([]int64, page.DataTable.MaxRepetitionLevel+1)
-		for _, rl := range page.DataTable.RepetitionLevels {
-			page.RepetitionLevelHistogram[rl]++
-		}
-	}
+
 	// The walk below is the cost omitstats is reached for; the counts above are not.
 	if page.Info != nil && page.Info.OmitStats {
 		return
 	}
-	// Per the spec this is the byte size excluding 4-byte length prefixes. A caller that
-	// measures nothing publishes nothing: a zero is a number a reader sizes a buffer from.
-	if page.Schema != nil && page.Schema.Type != nil && *page.Schema.Type == format.Type_BYTE_ARRAY &&
-		len(values) == len(page.DataTable.DefinitionLevels) {
+	// Per the spec this is the byte size excluding 4-byte length prefixes.
+	if page.Schema != nil && page.Schema.Type != nil && *page.Schema.Type == format.Type_BYTE_ARRAY {
 		var totalBytes int64
-		for idx, v := range values {
-			if v == nil || page.DataTable.DefinitionLevels[idx] != page.DataTable.MaxDefinitionLevel {
-				continue
+		_ = slice.forEachChunk(func(_ int, vals []any, dls, _ []int32) error {
+			for idx, v := range vals {
+				if v == nil || (dls != nil && dls[idx] != maxDL) {
+					continue
+				}
+				if s, ok := v.(string); ok {
+					totalBytes += int64(len(s))
+				} else if b, ok := v.([]byte); ok {
+					totalBytes += int64(len(b))
+				}
 			}
-			if s, ok := v.(string); ok {
-				totalBytes += int64(len(s))
-			} else if b, ok := v.([]byte); ok {
-				totalBytes += int64(len(b))
-			}
-		}
+			return nil
+		})
 		page.UnencodedByteArrayDataBytes = &totalBytes
 	}
 }
@@ -157,45 +163,72 @@ func (page *Page) setPageStatistics(stats *format.Statistics) error {
 	return nil
 }
 
-func (page *Page) dataPageCompress(compressType format.CompressionCodec, c *compress.Compressor) ([]byte, error) {
-	ln := len(page.DataTable.DefinitionLevels)
+// collectNonNullValues gathers non-null values from slice for EncodingValues.
+// When the page stays inside one chunk with no nulls, it returns that chunk sub-slice without copying.
+func collectNonNullValues(slice pageSlice, se *format.SchemaElement, nonNullHint int) ([]any, error) {
+	if vals, dls, ok := slice.singleChunk(); ok {
+		return collectSingleChunkNonNull(vals, dls, slice.start, slice.buf.MaxDefinitionLevel, se, nonNullHint)
+	}
+	maxDL := slice.buf.MaxDefinitionLevel
+	valuesBuf := make([]any, 0, nonNullHint)
+	err := slice.forEachChunk(func(base int, vals []any, dls, _ []int32) error {
+		for i, v := range vals {
+			if dls != nil && dls[i] != maxDL {
+				continue
+			}
+			if v == nil {
+				return checkNilAtMaxDL(se, base+i)
+			}
+			valuesBuf = append(valuesBuf, v)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return valuesBuf, nil
+}
 
-	// valuesBuf stays nil while every value so far is present, saving an allocation
-	// in that common case.
+func collectSingleChunkNonNull(vals []any, dls []int32, base int, maxDL int32, se *format.SchemaElement, nonNullHint int) ([]any, error) {
 	var valuesBuf []any
-	for i := range ln {
-		if page.DataTable.Values[i] == nil {
-			if err := checkNilAtMaxDL(page.Schema, page.DataTable, i); err != nil {
-				return nil, err
-			}
-			// Null value for optional field - need to allocate valuesBuf if not already done
+	for i, v := range vals {
+		if dls != nil && dls[i] != maxDL {
 			if valuesBuf == nil {
-				valuesBuf = make([]any, i, ln)
-				copy(valuesBuf[:i], page.DataTable.Values[:i])
+				valuesBuf = make([]any, i, max(nonNullHint, i))
+				copy(valuesBuf[:i], vals[:i])
 			}
-		} else if page.DataTable.DefinitionLevels[i] == page.DataTable.MaxDefinitionLevel {
-			if valuesBuf != nil {
-				valuesBuf = append(valuesBuf, page.DataTable.Values[i])
-			}
-		} else if valuesBuf == nil {
-			valuesBuf = make([]any, i, ln)
-			copy(valuesBuf[:i], page.DataTable.Values[:i])
+			continue
+		}
+		if v == nil {
+			return nil, checkNilAtMaxDL(se, base+i)
+		}
+		if valuesBuf != nil {
+			valuesBuf = append(valuesBuf, v)
 		}
 	}
 	if valuesBuf == nil {
-		valuesBuf = page.DataTable.Values
+		return vals, nil
 	}
-	// valuesRawBuf := encoding.WritePlain(valuesBuf)
+	return valuesBuf, nil
+}
+
+func (page *Page) dataPageCompress(slice pageSlice, nonNullHint int, compressType format.CompressionCodec, c *compress.Compressor) ([]byte, error) {
+	ln := slice.len()
+
+	valuesBuf, err := collectNonNullValues(slice, page.Schema, nonNullHint)
+	if err != nil {
+		return nil, err
+	}
 	valuesRawBuf, err := page.EncodingValues(valuesBuf)
 	if err != nil {
 		return nil, fmt.Errorf("encode data page values: %w", err)
 	}
 
 	var definitionLevelBuf []byte
-	if page.DataTable.MaxDefinitionLevel > 0 {
-		definitionLevelBuf, err = encoding.WriteRLEBitPackedHybridInt32(
-			page.DataTable.DefinitionLevels,
-			int32(bits.Len32(uint32(page.DataTable.MaxDefinitionLevel))),
+	if slice.buf.MaxDefinitionLevel > 0 {
+		definitionLevelBuf, err = encoding.WriteRLEBitPackedHybridInt32Chunks(
+			slice.levelChunks(false),
+			int32(bits.Len32(uint32(slice.buf.MaxDefinitionLevel))),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("encode definition levels: %w", err)
@@ -203,10 +236,10 @@ func (page *Page) dataPageCompress(compressType format.CompressionCodec, c *comp
 	}
 
 	var repetitionLevelBuf []byte
-	if page.DataTable.MaxRepetitionLevel > 0 {
-		repetitionLevelBuf, err = encoding.WriteRLEBitPackedHybridInt32(
-			page.DataTable.RepetitionLevels,
-			int32(bits.Len32(uint32(page.DataTable.MaxRepetitionLevel))),
+	if slice.buf.MaxRepetitionLevel > 0 {
+		repetitionLevelBuf, err = encoding.WriteRLEBitPackedHybridInt32Chunks(
+			slice.levelChunks(true),
+			int32(bits.Len32(uint32(slice.buf.MaxRepetitionLevel))),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("encode repetition levels: %w", err)
@@ -225,7 +258,7 @@ func (page *Page) dataPageCompress(compressType format.CompressionCodec, c *comp
 	page.Header.CompressedPageSize = h.narrow(len(dataEncodeBuf), "compressed page size")
 	page.Header.UncompressedPageSize = h.narrow(len(dataBuf), "uncompressed page size")
 	page.Header.DataPageHeader = format.NewDataPageHeader()
-	page.Header.DataPageHeader.NumValues = h.narrow(len(page.DataTable.DefinitionLevels), "value count")
+	page.Header.DataPageHeader.NumValues = h.narrow(ln, "value count")
 	page.Header.DataPageHeader.DefinitionLevelEncoding = format.Encoding_RLE
 	page.Header.DataPageHeader.RepetitionLevelEncoding = format.Encoding_RLE
 	page.Header.DataPageHeader.Encoding = page.Info.Encoding
@@ -243,60 +276,43 @@ func (page *Page) dataPageCompress(compressType format.CompressionCodec, c *comp
 
 // dataPageV2Compress compresses a data page v2 and populates the page header.
 // Returns (repetitionLevels, definitionLevels, compressedValues, error).
-func (page *Page) dataPageV2Compress(compressType format.CompressionCodec, c *compress.Compressor) ([]byte, []byte, []byte, error) {
-	ln := len(page.DataTable.DefinitionLevels)
+func (page *Page) dataPageV2Compress(slice pageSlice, nonNullHint int, compressType format.CompressionCodec, c *compress.Compressor) ([]byte, []byte, []byte, error) {
+	ln := slice.len()
 
-	valuesBuf := make([]any, 0)
-	for i := range ln {
-		if page.DataTable.Values[i] == nil {
-			if err := checkNilAtMaxDL(page.Schema, page.DataTable, i); err != nil {
-				return nil, nil, nil, err
-			}
-			// Skip nil values for optional fields
-			continue
-		}
-		if page.DataTable.DefinitionLevels[i] == page.DataTable.MaxDefinitionLevel {
-			valuesBuf = append(valuesBuf, page.DataTable.Values[i])
-		}
+	valuesBuf, err := collectNonNullValues(slice, page.Schema, nonNullHint)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	// valuesRawBuf := encoding.WritePlain(valuesBuf)
 	valuesRawBuf, err := page.EncodingValues(valuesBuf)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("encode v2 page values: %w", err)
 	}
 
 	var definitionLevelBuf []byte
-	if page.DataTable.MaxDefinitionLevel > 0 {
-		numInterfaces := make([]any, ln)
-		for i := range ln {
-			numInterfaces[i] = int64(page.DataTable.DefinitionLevels[i])
-		}
-		definitionLevelBuf, err = encoding.WriteRLE(numInterfaces,
-			int32(bits.Len32(uint32(page.DataTable.MaxDefinitionLevel))),
-			format.Type_INT64)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("encode v2 definition levels: %w", err)
-		}
+	if slice.buf.MaxDefinitionLevel > 0 {
+		definitionLevelBuf = encoding.WriteRLEInt32Chunks(
+			slice.levelChunks(false),
+			int32(bits.Len32(uint32(slice.buf.MaxDefinitionLevel))),
+		)
 	}
 
 	var r0Num int32
 	var repetitionLevelBuf []byte
-	if page.DataTable.MaxRepetitionLevel > 0 {
-		numInterfaces := make([]any, ln)
-		for i := range ln {
-			numInterfaces[i] = int64(page.DataTable.RepetitionLevels[i])
-			if page.DataTable.RepetitionLevels[i] == 0 {
-				r0Num++
+	if slice.buf.MaxRepetitionLevel > 0 {
+		rlChunks := slice.levelChunks(true)
+		repetitionLevelBuf = encoding.WriteRLEInt32Chunks(
+			rlChunks,
+			int32(bits.Len32(uint32(slice.buf.MaxRepetitionLevel))),
+		)
+		for _, chunk := range rlChunks {
+			for _, rl := range chunk {
+				if rl == 0 {
+					r0Num++
+				}
 			}
 		}
-		repetitionLevelBuf, err = encoding.WriteRLE(numInterfaces,
-			int32(bits.Len32(uint32(page.DataTable.MaxRepetitionLevel))),
-			format.Type_INT64)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("encode v2 repetition levels: %w", err)
-		}
 	} else {
-		// When MaxRepetitionLevel is 0, every entry is a top-level row
+		// When MaxRepetitionLevel is 0, every entry is a top-level row.
 		r0Num = int32(ln)
 	}
 
@@ -319,10 +335,9 @@ func (page *Page) dataPageV2Compress(compressType format.CompressionCodec, c *co
 	page.Header.CompressedPageSize = h.narrow(len(dataEncodeBuf)+len(definitionLevelBuf)+len(repetitionLevelBuf), "compressed page size")
 	page.Header.UncompressedPageSize = h.narrow(len(valuesRawBuf)+len(definitionLevelBuf)+len(repetitionLevelBuf), "uncompressed page size")
 	page.Header.DataPageHeaderV2 = format.NewDataPageHeaderV2()
-	page.Header.DataPageHeaderV2.NumValues = h.narrow(len(page.DataTable.Values), "value count")
-	page.Header.DataPageHeaderV2.NumNulls = int32(len(page.DataTable.Values) - len(valuesBuf))
+	page.Header.DataPageHeaderV2.NumValues = h.narrow(ln, "value count")
+	page.Header.DataPageHeaderV2.NumNulls = int32(ln - len(valuesBuf))
 	page.Header.DataPageHeaderV2.NumRows = r0Num
-	// page.Header.DataPageHeaderV2.Encoding = parquet.Encoding_PLAIN
 	page.Header.DataPageHeaderV2.Encoding = page.Info.Encoding
 
 	page.Header.DataPageHeaderV2.DefinitionLevelsByteLength = h.narrow(len(definitionLevelBuf), "definition levels byte length")

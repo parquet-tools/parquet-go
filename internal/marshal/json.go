@@ -13,16 +13,14 @@ import (
 )
 
 // appendNilToChildTables writes a null at node's levels into every column under the element at idx.
-func appendNilToChildTables(sh *schema.SchemaHandler, idx int32, node *jsonNode, res []*layout.Table) {
+func appendNilToChildTables(sh *schema.SchemaHandler, idx int32, node *jsonNode, res []*layout.TableBuffer) {
 	first, end := schema.LeafRange(sh, idx)
 	for _, table := range res[first:end] {
-		table.Values = append(table.Values, nil)
-		table.DefinitionLevels = append(table.DefinitionLevels, node.DL)
-		table.RepetitionLevels = append(table.RepetitionLevels, node.RL)
+		table.Append(nil, node.DL, node.RL)
 	}
 }
 
-func (d *jsonRowDecoder) marshalJSONRealMap(node *jsonNode, res []*layout.Table, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode, opts []types.ValueOption) ([]*jsonNode, error) {
+func (d *jsonRowDecoder) marshalJSONRealMap(node *jsonNode, res []*layout.TableBuffer, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode, opts []types.ValueOption) ([]*jsonNode, error) {
 	keys := node.Val.MapKeys()
 	if len(keys) <= 0 {
 		appendNilToChildTables(schemaHandler, node.Index, node, res)
@@ -98,7 +96,7 @@ func (d *jsonRowDecoder) decodeMapKey(name string, keySchema *format.SchemaEleme
 	return reflect.ValueOf(scalar), nil
 }
 
-func marshalJSONStruct(node *jsonNode, res []*layout.Table, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode) ([]*jsonNode, error) {
+func marshalJSONStruct(node *jsonNode, res []*layout.TableBuffer, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode) ([]*jsonNode, error) {
 	// Both decoders give a JSON object as a map[string]any.
 	object, _ := node.Val.Interface().(map[string]any)
 	base := len(stack)
@@ -140,7 +138,7 @@ func isKeyOnlyMap(sh *schema.SchemaHandler, idx int32) bool {
 }
 
 // marshalJSONList writes an array into the group's repeated level and the element at index element it holds.
-func marshalJSONList(node *jsonNode, element int32, res []*layout.Table, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode) []*jsonNode {
+func marshalJSONList(node *jsonNode, element int32, res []*layout.TableBuffer, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode) []*jsonNode {
 	ln := node.Val.Len()
 	if ln <= 0 {
 		appendNilToChildTables(schemaHandler, node.Index, node, res)
@@ -168,7 +166,7 @@ func marshalJSONList(node *jsonNode, element int32, res []*layout.Table, schemaH
 }
 
 // marshalJSONRepeated stacks a REPEATED field's elements; only a VARIANT takes a null one, as the VARIANT null.
-func marshalJSONRepeated(node *jsonNode, se *format.SchemaElement, res []*layout.Table, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode) ([]*jsonNode, error) {
+func marshalJSONRepeated(node *jsonNode, se *format.SchemaElement, res []*layout.TableBuffer, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode) ([]*jsonNode, error) {
 	ln := node.Val.Len()
 	if ln <= 0 {
 		appendNilToChildTables(schemaHandler, node.Index, node, res)
@@ -199,20 +197,18 @@ func marshalJSONRepeated(node *jsonNode, se *format.SchemaElement, res []*layout
 	return stack, nil
 }
 
-func marshalJSONPrimitive(node *jsonNode, se *format.SchemaElement, res []*layout.Table, schemaHandler *schema.SchemaHandler, opts []types.ValueOption) error {
+func marshalJSONPrimitive(node *jsonNode, se *format.SchemaElement, res []*layout.TableBuffer, schemaHandler *schema.SchemaHandler, opts []types.ValueOption) error {
 	// A group has no type, so it fails here before its missing table is looked up.
 	val, err := types.JSONTypeToParquetTypeWithLogical(node.Val, se.Type, se.ConvertedType, se.LogicalType, int(se.GetTypeLength()), int(se.GetScale()), opts...)
 	if err != nil {
 		return fmt.Errorf("convert JSON value: %w", err)
 	}
 	table := res[schema.LeafOrdinal(schemaHandler, node.Index)]
-	table.Values = append(table.Values, val)
-	table.DefinitionLevels = append(table.DefinitionLevels, node.DL)
-	table.RepetitionLevels = append(table.RepetitionLevels, node.RL)
+	table.Append(val, node.DL, node.RL)
 	return nil
 }
 
-func (d *jsonRowDecoder) processJSONNode(node *jsonNode, res []*layout.Table, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode, opts []types.ValueOption) ([]*jsonNode, error) {
+func (d *jsonRowDecoder) processJSONNode(node *jsonNode, res []*layout.TableBuffer, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode, opts []types.ValueOption) ([]*jsonNode, error) {
 	schemaIndex := node.Index
 	se := schemaHandler.SchemaElements[schemaIndex]
 
@@ -289,7 +285,7 @@ func (d *jsonRowDecoder) processJSONNode(node *jsonNode, res []*layout.Table, sc
 }
 
 // processJSONSubtree writes node and everything under it, using stack above its current top.
-func (d *jsonRowDecoder) processJSONSubtree(node *jsonNode, res []*layout.Table, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode, opts []types.ValueOption) ([]*jsonNode, error) {
+func (d *jsonRowDecoder) processJSONSubtree(node *jsonNode, res []*layout.TableBuffer, schemaHandler *schema.SchemaHandler, nodeBuf *nodePool, stack []*jsonNode, opts []types.ValueOption) ([]*jsonNode, error) {
 	base := len(stack)
 	stack = append(stack, node)
 	for len(stack) > base {

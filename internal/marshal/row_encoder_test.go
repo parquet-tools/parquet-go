@@ -27,6 +27,32 @@ type benchNestedMeta struct {
 	Val int32  `parquet:"name=val, type=INT32"`
 }
 
+// Tables materializes flat column tables for test assertions.
+func (re *RowEncoder) Tables() []*layout.Table {
+	res := make([]*layout.Table, len(re.tables))
+	for i, buf := range re.tables {
+		n := buf.Len()
+		tbl := &layout.Table{
+			RepetitionType:     buf.RepetitionType,
+			Schema:             buf.Schema,
+			Path:               buf.Path,
+			MaxDefinitionLevel: buf.MaxDefinitionLevel,
+			MaxRepetitionLevel: buf.MaxRepetitionLevel,
+			Info:               buf.Info,
+		}
+		if n > 0 {
+			tbl.Values = make([]any, n)
+			tbl.DefinitionLevels = make([]int32, n)
+			tbl.RepetitionLevels = make([]int32, n)
+			for j := range n {
+				tbl.Values[j], tbl.DefinitionLevels[j], tbl.RepetitionLevels[j] = buf.At(j)
+			}
+		}
+		res[i] = tbl
+	}
+	return res
+}
+
 // encodeRows builds leaf-ordered column tables from Go rows with the row encoder, as writers do.
 func encodeRows(rows []any, sh *schema.SchemaHandler) ([]*layout.Table, error) {
 	return encodeRowsWith(rows, sh, (*RowEncoder).Append)
@@ -1174,4 +1200,107 @@ func TestRowEncoderEmbeddedStruct(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestRowEncoderChunkBoundaryRollbackAndUTF8(t *testing.T) {
+	type rec struct {
+		ID   int32    `parquet:"name=id, type=INT32"`
+		Tags []string `parquet:"name=tags, type=BYTE_ARRAY, convertedtype=UTF8, repetitiontype=REPEATED"`
+	}
+	sh, err := schema.NewSchemaHandlerFromStruct(new(rec))
+	require.NoError(t, err)
+	re, err := NewRowEncoder(sh, types.WithEnforceUTF8(true))
+	require.NoError(t, err)
+
+	// Push past 4096 entries so a single row straddles the chunk boundary.
+	for i := range 2047 {
+		require.NoError(t, re.Append(rec{ID: int32(i), Tags: []string{"a", "b"}}))
+	}
+	require.Equal(t, 4094, re.ColumnBuffers()[1].Len())
+
+	// Row with invalid UTF-8 after the 4096 boundary must roll back both columns cleanly.
+	bad := rec{ID: 9999, Tags: []string{"ok1", "ok2", "ok3", string([]byte{0xff})}}
+	require.ErrorContains(t, re.Append(bad), "column [Tags]")
+	require.Equal(t, 2047, re.ColumnBuffers()[0].Len())
+	require.Equal(t, 4094, re.ColumnBuffers()[1].Len())
+
+	// Valid row crossing the 4096 boundary succeeds.
+	good := rec{ID: 2047, Tags: []string{"c1", "c2", "c3", "c4"}}
+	require.NoError(t, re.Append(good))
+	require.Equal(t, 2048, re.ColumnBuffers()[0].Len())
+	require.Equal(t, 4098, re.ColumnBuffers()[1].Len())
+	require.Equal(t, "c4", re.ColumnBuffers()[1].ValueAt(4097))
+}
+
+func TestRowEncoderResetReusesDictLevelBuffers(t *testing.T) {
+	sh, err := schema.NewSchemaHandlerFromMetadata([]string{
+		"name=val, type=BYTE_ARRAY, encoding=RLE_DICTIONARY, repetitiontype=OPTIONAL",
+	})
+	require.NoError(t, err)
+	re, err := NewRowEncoder(sh)
+	require.NoError(t, err)
+
+	var val any = "hello"
+	for range 5000 {
+		re.appendLeaf(0, val, 1, 0, 9)
+	}
+	re.Reset()
+
+	// Appending the same number of entries after Reset must reuse both value and level slabs with zero allocs.
+	allocs := testing.AllocsPerRun(1, func() {
+		for range 5000 {
+			re.appendLeaf(0, val, 1, 0, 9)
+		}
+		re.Reset()
+	})
+	require.Zero(t, allocs)
+}
+
+func TestJSONMapKeyReorderAcrossChunkBoundary(t *testing.T) {
+	// Nested MAP inside a MAP key triggers reorder() in json_map_key.go across a 4096 boundary.
+	sch, err := schema.NewSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[` +
+		`{"Tag":"name=entries, type=MAP","Fields":[` +
+		nestedMapKey(1) + `,{"Tag":"name=value, type=INT32"}]}]}`)
+	require.NoError(t, err)
+	re, err := NewRowEncoder(sch)
+	require.NoError(t, err)
+
+	// Each padRow writes 1 outer entry whose nested map m has 2 entries -> 2 values in m.key and m.value.
+	padRow := fmt.Sprintf(`{"entries":{%q:1}}`, nestedMapKeyName(1, 1))
+	for range 2047 {
+		require.NoError(t, re.AppendJSON(padRow))
+	}
+	// Columns: [0]=key.x, [1]=key.m.key, [2]=key.m.value, [3]=value.
+	require.Equal(t, 4094, re.ColumnBuffers()[1].Len())
+	require.Equal(t, 4094, re.ColumnBuffers()[2].Len())
+
+	// One outer entry whose nested map m has 4 entries straddling indices 4094..4097 (crossing 4096).
+	// reorder() must sort m's keys into canonical id order and keep each paired value and RL intact.
+	crossRow := fmt.Sprintf(`{"entries":{%q:99}}`, `{"x":7,"m":{"40":400,"20":200,"30":300,"10":100}}`)
+	require.NoError(t, re.AppendJSON(crossRow))
+
+	keyCol := re.ColumnBuffers()[1]
+	innerValCol := re.ColumnBuffers()[2]
+	outerValCol := re.ColumnBuffers()[3]
+	require.Equal(t, 4098, keyCol.Len())
+	require.Equal(t, 4098, innerValCol.Len())
+	require.Equal(t, 2048, outerValCol.Len())
+
+	wantKeys := []int64{10, 20, 30, 40}
+	wantInnerVals := []int64{100, 200, 300, 400}
+	wantRLs := []int32{0, 2, 2, 2}
+	for off := range 4 {
+		idx := 4094 + off
+		k, kdl, krl := keyCol.At(idx)
+		v, vdl, vrl := innerValCol.At(idx)
+		require.Equal(t, wantKeys[off], k, "key at %d", idx)
+		require.Equal(t, wantInnerVals[off], v, "inner value at %d", idx)
+		require.Equal(t, keyCol.MaxDefinitionLevel, kdl, "key DL at %d", idx)
+		require.Equal(t, innerValCol.MaxDefinitionLevel, vdl, "inner value DL at %d", idx)
+		require.Equal(t, wantRLs[off], krl, "key RL at %d", idx)
+		require.Equal(t, wantRLs[off], vrl, "inner value RL at %d", idx)
+	}
+	ov, _, orl := outerValCol.At(2047)
+	require.Equal(t, int32(99), ov)
+	require.Equal(t, int32(0), orl)
 }

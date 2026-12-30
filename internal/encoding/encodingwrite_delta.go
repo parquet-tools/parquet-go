@@ -84,7 +84,7 @@ func WriteDeltaINT32(nums []any) []byte {
 		res = append(res, bitWidths...)
 
 		for j := range numMiniBlocksInBlock {
-			res = append(res, WriteBitPacked(blockBuf[uint64(j)*numValuesInMiniBlock:uint64(j+1)*numValuesInMiniBlock], int64(bitWidths[j]), false)...)
+			res = append(res, WriteBitPacked(blockBuf[uint64(j)*numValuesInMiniBlock:uint64(j+1)*numValuesInMiniBlock], int32(bitWidths[j]), false)...)
 		}
 
 	}
@@ -152,7 +152,7 @@ func WriteDeltaINT64(nums []any) []byte {
 		res = append(res, bitWidths...)
 
 		for j := range numMiniBlocksInBlock {
-			res = append(res, WriteBitPacked(blockBuf[uint64(j)*numValuesInMiniBlock:uint64(j+1)*numValuesInMiniBlock], int64(bitWidths[j]), false)...)
+			res = append(res, WriteBitPacked(blockBuf[uint64(j)*numValuesInMiniBlock:uint64(j+1)*numValuesInMiniBlock], int32(bitWidths[j]), false)...)
 		}
 
 	}

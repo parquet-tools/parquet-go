@@ -14,7 +14,7 @@ import (
 // mapKeyTracker rejects distinct property names that write the same Parquet key,
 // such as reordered struct fields, which a reader would otherwise collapse into one entry.
 type mapKeyTracker struct {
-	columns []*layout.Table
+	columns []*layout.TableBuffer
 	starts  []int
 	values  map[any]string
 	seen    map[string]string
@@ -39,7 +39,7 @@ type writtenKey struct {
 type mapKeyWriter func(j int, key reflect.Value, stack []*jsonNode) ([]*jsonNode, error)
 
 // writeMapKeys writes keys in turn and rejects two that write the same key; it may reorder keys.
-func (d *jsonRowDecoder) writeMapKeys(keys []reflect.Value, keyIndex int32, sh *schema.SchemaHandler, res []*layout.Table, stack []*jsonNode, writeKey mapKeyWriter) ([]*jsonNode, error) {
+func (d *jsonRowDecoder) writeMapKeys(keys []reflect.Value, keyIndex int32, sh *schema.SchemaHandler, res []*layout.TableBuffer, stack []*jsonNode, writeKey mapKeyWriter) ([]*jsonNode, error) {
 	if len(keys) == 1 {
 		return writeKey(0, keys[0], stack)
 	}
@@ -68,7 +68,7 @@ func (d *jsonRowDecoder) writeMapKeys(keys []reflect.Value, keyIndex int32, sh *
 }
 
 // keyTracker returns the tracker for one MAP's keys, reset for a new set of n entries.
-func (d *jsonRowDecoder) keyTracker(keyIndex int32, sh *schema.SchemaHandler, res []*layout.Table, n int) *mapKeyTracker {
+func (d *jsonRowDecoder) keyTracker(keyIndex int32, sh *schema.SchemaHandler, res []*layout.TableBuffer, n int) *mapKeyTracker {
 	// A key never contains its own MAP, so a tracker kept per key is never in use twice.
 	if t, ok := d.keyTrackers[keyIndex]; ok {
 		t.values = resetKeyMap(t.values, &t.valuesPeak, n)
@@ -101,7 +101,7 @@ func resetKeyMap[K comparable](m map[K]string, peak *int, n int) map[K]string {
 // begin marks where the next key's values start in each key column.
 func (t *mapKeyTracker) begin() {
 	for i, column := range t.columns {
-		t.starts[i] = len(column.Values)
+		t.starts[i] = column.Len()
 	}
 }
 
@@ -109,8 +109,8 @@ func (t *mapKeyTracker) begin() {
 func (t *mapKeyTracker) add(name string) error {
 	// One non-null value is the whole key: its definition level is the column's maximum and
 	// its repetition level is not compared. Keys of any other shape never equal such a key.
-	if len(t.columns) == 1 && len(t.columns[0].Values) == t.starts[0]+1 {
-		if value, ok := scalarKeyValue(t.columns[0].Values[t.starts[0]]); ok {
+	if len(t.columns) == 1 && t.columns[0].Len() == t.starts[0]+1 {
+		if value, ok := scalarKeyValue(t.columns[0].ValueAt(t.starts[0])); ok {
 			if prev, ok := t.values[value]; ok {
 				return duplicateMapKey(prev, name)
 			}
@@ -138,7 +138,7 @@ func (t *mapKeyTracker) record(key reflect.Value) error {
 	t.seen[id] = key.String()
 	t.written = append(t.written, writtenKey{id: id, key: key, index: len(t.written)})
 	for _, column := range t.columns {
-		t.ends = append(t.ends, len(column.Values))
+		t.ends = append(t.ends, column.Len())
 	}
 	return nil
 }
@@ -150,22 +150,28 @@ func (t *mapKeyTracker) reorder(keys []reflect.Value) {
 	for i, column := range t.columns {
 		// Only the first value of each key repeats at the MAP's level: the very first key's
 		// at the MAP's own level, every later one's at the level of a further entry.
-		firstRL, nextRL := column.RepetitionLevels[t.base[i]], column.RepetitionLevels[t.ends[i]]
+		firstRL, nextRL := column.RLAt(t.base[i]), column.RLAt(t.ends[i])
 		buf.Values, buf.DefinitionLevels, buf.RepetitionLevels = buf.Values[:0], buf.DefinitionLevels[:0], buf.RepetitionLevels[:0]
 		for _, w := range t.written {
 			from, to := t.base[i], t.ends[w.index*n+i]
 			if w.index > 0 {
 				from = t.ends[(w.index-1)*n+i]
 			}
-			buf.RepetitionLevels = append(buf.RepetitionLevels, nextRL)
-			buf.RepetitionLevels = append(buf.RepetitionLevels, column.RepetitionLevels[from+1:to]...)
-			buf.Values = append(buf.Values, column.Values[from:to]...)
-			buf.DefinitionLevels = append(buf.DefinitionLevels, column.DefinitionLevels[from:to]...)
+			for j := from; j < to; j++ {
+				v, dl, rl := column.At(j)
+				if j == from {
+					rl = nextRL
+				}
+				buf.Values = append(buf.Values, v)
+				buf.DefinitionLevels = append(buf.DefinitionLevels, dl)
+				buf.RepetitionLevels = append(buf.RepetitionLevels, rl)
+			}
 		}
 		buf.RepetitionLevels[0] = firstRL
-		copy(column.Values[t.base[i]:], buf.Values)
-		copy(column.DefinitionLevels[t.base[i]:], buf.DefinitionLevels)
-		copy(column.RepetitionLevels[t.base[i]:], buf.RepetitionLevels)
+		base := t.base[i]
+		for k := range buf.Values {
+			column.Set(base+k, buf.Values[k], buf.DefinitionLevels[k], buf.RepetitionLevels[k])
+		}
 	}
 	for j, w := range t.written {
 		keys[j] = w.key
@@ -176,13 +182,14 @@ func (t *mapKeyTracker) reorder(keys []reflect.Value) {
 func (t *mapKeyTracker) identity() []byte {
 	id := t.id[:0]
 	for i, column := range t.columns {
-		for j := t.starts[i]; j < len(column.Values); j++ {
-			id = strconv.AppendInt(id, int64(column.DefinitionLevels[j]), 10)
+		for j := t.starts[i]; j < column.Len(); j++ {
+			v, dl, rl := column.At(j)
+			id = strconv.AppendInt(id, int64(dl), 10)
 			// The first value repeats at the MAP's level for the first entry only.
 			if j > t.starts[i] {
-				id = strconv.AppendInt(append(id, '/'), int64(column.RepetitionLevels[j]), 10)
+				id = strconv.AppendInt(append(id, '/'), int64(rl), 10)
 			}
-			id = appendKeyValue(append(id, ' '), column.Values[j])
+			id = appendKeyValue(append(id, ' '), v)
 			id = append(id, ';')
 		}
 		id = append(id, '|')

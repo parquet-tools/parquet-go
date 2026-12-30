@@ -17,13 +17,13 @@ const levelPairOverhead = 8
 
 var stringReflectType = reflect.TypeFor[string]()
 
-// RowEncoder converts rows one at a time into reusable per-column layout.Table buffers.
+// RowEncoder converts rows one at a time into reusable per-column layout.TableBuffer buffers.
 // If a row fails conversion, all column buffers are rolled back to their exact state before the row.
 type RowEncoder struct {
 	textColumns   []int
 	sh            *schema.SchemaHandler
 	root          *compiledNode
-	tables        []*layout.Table
+	tables        []*layout.TableBuffer
 	leafNodes     []*compiledNode
 	marks         []int
 	structPlans   map[structPlanKey]*structPlan
@@ -60,9 +60,8 @@ func NewRowEncoder(sh *schema.SchemaHandler, opts ...types.ValueOption) (*RowEnc
 		structPlans: make(map[structPlanKey]*structPlan),
 		jsonOwnerID: nextJSONRowOwnerID.Add(1),
 	}
-	numLeaves := len(tables)
 	re.jsonPool.New = func() any {
-		return newJSONDecodeScratch(numLeaves)
+		return newJSONDecodeScratch(re.tables)
 	}
 	return re, nil
 }
@@ -106,7 +105,10 @@ func (re *RowEncoder) AppendValue(val reflect.Value) error {
 
 func (re *RowEncoder) finishRow(prevBytes int64) error {
 	for _, i := range re.textColumns {
-		if err := types.ValidateTextValues(re.leafNodes[i].elem, re.tables[i].Values[re.marks[i]:]); err != nil {
+		tbl := re.tables[i]
+		if err := tbl.ForEachValueSlice(re.marks[i], tbl.Len(), func(vals []any) error {
+			return types.ValidateTextValues(re.leafNodes[i].elem, vals)
+		}); err != nil {
 			re.rollback(prevBytes)
 			return fmt.Errorf("column [%s]: %w", re.leafNodes[i].elem.Name, err)
 		}
@@ -120,40 +122,25 @@ func (re *RowEncoder) finishRow(prevBytes int64) error {
 
 func (re *RowEncoder) saveMarks() int64 {
 	for i, tbl := range re.tables {
-		re.marks[i] = len(tbl.Values)
+		re.marks[i] = tbl.Len()
 	}
 	return re.bufferedBytes
 }
 
 func (re *RowEncoder) rollback(prevBytes int64) {
 	for i, tbl := range re.tables {
-		m := re.marks[i]
-		if len(tbl.Values) > m {
-			clear(tbl.Values[m:])
-			tbl.Values = tbl.Values[:m]
-			tbl.DefinitionLevels = tbl.DefinitionLevels[:m]
-			tbl.RepetitionLevels = tbl.RepetitionLevels[:m]
-		}
+		tbl.Truncate(re.marks[i])
 	}
 	re.bufferedBytes = prevBytes
 }
 
-// Tables returns the current column buffers for page construction, one per leaf in schema order.
-func (re *RowEncoder) Tables() []*layout.Table { return re.tables }
+// ColumnBuffers returns the current chunked column buffers for page construction, one per leaf in schema order.
+func (re *RowEncoder) ColumnBuffers() []*layout.TableBuffer { return re.tables }
 
 // Reset releases buffered values after all columns have been converted into pages.
 func (re *RowEncoder) Reset() {
 	for _, tbl := range re.tables {
-		clear(tbl.Values)
-		tbl.Values = tbl.Values[:0]
-		// Dictionary pages retain their levels until the row group is finalized.
-		if tbl.Info.Encoding == format.Encoding_PLAIN_DICTIONARY || tbl.Info.Encoding == format.Encoding_RLE_DICTIONARY {
-			tbl.DefinitionLevels = nil
-			tbl.RepetitionLevels = nil
-		} else {
-			tbl.DefinitionLevels = tbl.DefinitionLevels[:0]
-			tbl.RepetitionLevels = tbl.RepetitionLevels[:0]
-		}
+		tbl.Reset()
 	}
 	// JSON state grows to fit the largest row: the decoder lasts one batch, and spare nodes are trimmed.
 	re.jsonDecoder = jsonRowDecoder{}
@@ -166,10 +153,7 @@ func (re *RowEncoder) Reset() {
 }
 
 func (re *RowEncoder) appendLeaf(leafIdx int, val any, dl, rl int32, valBytes int64) {
-	tbl := re.tables[leafIdx]
-	tbl.Values = append(tbl.Values, val)
-	tbl.DefinitionLevels = append(tbl.DefinitionLevels, dl)
-	tbl.RepetitionLevels = append(tbl.RepetitionLevels, rl)
+	re.tables[leafIdx].Append(val, dl, rl)
 	re.bufferedBytes += valBytes + levelPairOverhead
 }
 
@@ -191,9 +175,7 @@ func (re *RowEncoder) appendNil(cn *compiledNode, dl, rl int32) error {
 		if tbl.RepetitionType == format.FieldRepetitionType_REQUIRED && dl == tbl.MaxDefinitionLevel {
 			return fmt.Errorf("column [%s]: nil value encountered for REQUIRED field", cn.exPath)
 		}
-		tbl.Values = append(tbl.Values, nil)
-		tbl.DefinitionLevels = append(tbl.DefinitionLevels, dl)
-		tbl.RepetitionLevels = append(tbl.RepetitionLevels, rl)
+		tbl.Append(nil, dl, rl)
 		re.bufferedBytes += levelPairOverhead
 	}
 	return nil

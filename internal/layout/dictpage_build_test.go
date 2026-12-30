@@ -11,9 +11,18 @@ import (
 	"github.com/parquet-tools/parquet-go/internal/schema"
 )
 
+func prepareDictLevels(t *testing.T, page *Page, table *Table, version int32) {
+	t.Helper()
+	buf := tableToBuffer(table)
+	slice := pageSlice{buf: buf, start: 0, end: buf.Len()}
+	page.computeLevelHistograms(slice)
+	require.NoError(t, page.encodeDictLevels(slice, version))
+}
+
 func TestDictDataPageCompress_ReturnsCompressedData(t *testing.T) {
 	page := NewDataPage()
-	page.DataTable = &Table{
+	table := &Table{
+		Values:             make([]any, 3),
 		DefinitionLevels:   []int32{1, 1, 1},
 		RepetitionLevels:   []int32{0, 0, 0},
 		MaxDefinitionLevel: 1,
@@ -24,6 +33,7 @@ func TestDictDataPageCompress_ReturnsCompressedData(t *testing.T) {
 	}
 	page.MaxVal = int32(3)
 	page.MinVal = int32(1)
+	prepareDictLevels(t, page, table, 1)
 
 	compressedData, err := page.dictDataPageCompress(format.CompressionCodec_UNCOMPRESSED, 2, []int32{0, 1, 2}, nil)
 	require.NoError(t, err)
@@ -260,7 +270,11 @@ func TestFinalizeDictDataPagesWithOption(t *testing.T) {
 				CompressType: format.CompressionCodec_UNCOMPRESSED,
 			})
 			require.NoError(t, err)
-			require.NotNil(t, pages[0].DataTable)
+			require.Nil(t, pages[0].DataTable)
+			require.NotNil(t, pages[0].dictionaryIndices)
+			if tt.maxDef > 0 {
+				require.NotEmpty(t, pages[0].dictDefLevelBuf)
+			}
 
 			err = FinalizeDictDataPagesWithOption(
 				append([]*Page{nil}, pages...),
@@ -270,6 +284,8 @@ func TestFinalizeDictDataPagesWithOption(t *testing.T) {
 			require.NoError(t, err)
 			require.Nil(t, pages[0].DataTable)
 			require.Nil(t, pages[0].dictionaryIndices)
+			require.Nil(t, pages[0].dictDefLevelBuf)
+			require.Nil(t, pages[0].dictRepLevelBuf)
 		})
 	}
 }
@@ -306,13 +322,15 @@ func TestFinalizeDictDataPagesWithOption_CompressError(t *testing.T) {
 
 func TestDictDataPageCompress_RepetitionLevels(t *testing.T) {
 	page := NewDataPage()
-	page.DataTable = &Table{
+	table := &Table{
+		Values:             make([]any, 2),
 		DefinitionLevels:   []int32{1, 1},
 		RepetitionLevels:   []int32{0, 1},
 		MaxDefinitionLevel: 1,
 		MaxRepetitionLevel: 1,
 	}
 	page.Schema = &format.SchemaElement{Type: common.ToPtr(format.Type_INT32)}
+	prepareDictLevels(t, page, table, 1)
 
 	compressedData, err := page.dictDataPageCompress(format.CompressionCodec_UNCOMPRESSED, 2, []int32{0, 1}, nil)
 	require.NoError(t, err)
@@ -321,7 +339,8 @@ func TestDictDataPageCompress_RepetitionLevels(t *testing.T) {
 
 func TestDictDataPageCompress_ByteArrayStats(t *testing.T) {
 	page := NewDataPage()
-	page.DataTable = &Table{
+	table := &Table{
+		Values:             make([]any, 2),
 		DefinitionLevels:   []int32{1, 1},
 		RepetitionLevels:   []int32{0, 0},
 		MaxDefinitionLevel: 1,
@@ -329,6 +348,7 @@ func TestDictDataPageCompress_ByteArrayStats(t *testing.T) {
 	page.Schema = &format.SchemaElement{Type: common.ToPtr(format.Type_BYTE_ARRAY)}
 	page.MaxVal = "zzz"
 	page.MinVal = "aaa"
+	prepareDictLevels(t, page, table, 1)
 
 	compressedData, err := page.dictDataPageCompress(format.CompressionCodec_UNCOMPRESSED, 1, []int32{0, 1}, nil)
 	require.NoError(t, err)
@@ -343,12 +363,14 @@ func TestDictDataPageCompress_ByteArrayStats(t *testing.T) {
 
 func TestDictDataPageCompress_CompressError(t *testing.T) {
 	page := NewDataPage()
-	page.DataTable = &Table{
+	table := &Table{
+		Values:             make([]any, 1),
 		DefinitionLevels:   []int32{1},
 		RepetitionLevels:   []int32{0},
 		MaxDefinitionLevel: 1,
 	}
 	page.Schema = &format.SchemaElement{Type: common.ToPtr(format.Type_INT32)}
+	prepareDictLevels(t, page, table, 1)
 
 	_, err := page.dictDataPageCompress(format.CompressionCodec(9999), 1, []int32{0}, nil)
 	require.Error(t, err)

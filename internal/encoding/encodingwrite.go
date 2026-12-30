@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/parquet-tools/parquet-go/format"
 )
@@ -47,7 +48,7 @@ func WriteRLE(vals []any, bitWidth int32, pt format.Type) ([]byte, error) {
 			return nil, fmt.Errorf("WriteRLE: unsupported parquet type %v", pt)
 		}
 	}
-	return writeRLEInt64(intVals, bitWidth), nil
+	return writeRLEChunks([][]int64{intVals}, bitWidth), nil
 }
 
 func WriteRLEBitPackedHybrid(vals []any, bitWidths int32, pt format.Type) ([]byte, error) {
@@ -59,19 +60,137 @@ func WriteRLEBitPackedHybrid(vals []any, bitWidths int32, pt format.Type) ([]byt
 }
 
 func WriteRLEInt32(vals []int32, bitWidth int32) []byte {
-	intVals := make([]int64, len(vals))
-	for i := range vals {
-		intVals[i] = int64(vals[i])
-	}
-	return writeRLEInt64(intVals, bitWidth)
+	return writeRLEChunks([][]int32{vals}, bitWidth)
 }
 
-func WriteRLEBitPackedHybridInt32(vals []int32, bitWidths int32) ([]byte, error) {
-	rleBuf := WriteRLEInt32(vals, bitWidths)
+// WriteRLEInt32Chunks encodes int32 chunks identically to WriteRLEInt32 on their concatenation.
+func WriteRLEInt32Chunks(chunks [][]int32, bitWidth int32) []byte {
+	return writeRLEChunks(chunks, bitWidth)
+}
+
+// WriteRLEBitPackedHybridInt32Chunks encodes int32 chunks with the 4-byte v1 length prefix.
+func WriteRLEBitPackedHybridInt32Chunks(chunks [][]int32, bitWidth int32) ([]byte, error) {
+	rleBuf := WriteRLEInt32Chunks(chunks, bitWidth)
 	return prependRLELength(rleBuf)
 }
 
-// prependRLELength prefixes an RLE run with its 4-byte length, as levels in v1 data pages require.
+type rleInt interface {
+	~int32 | ~int64
+}
+
+func writeRLEChunks[T rleInt](chunks [][]T, bitWidth int32) []byte {
+	res := make([]byte, 0)
+	cur := chunkCursor[T]{chunks: chunks}
+	cur.skipEmpty()
+	lit := cur
+	litLen := 0
+
+	for !cur.done() {
+		runVal, runLength := cur.scanRun()
+		if runLength >= rleRunThreshold {
+			alignment := (bitPackedGroup - litLen%bitPackedGroup) % bitPackedGroup
+			if runLength-alignment >= rleRunThreshold {
+				litLen += alignment
+				runLength -= alignment
+				res = appendBitPackedChunks(res, lit, litLen, bitWidth, true)
+				res = appendRLERun(res, int64(runVal), runLength, bitWidth)
+				lit = cur
+				litLen = 0
+				continue
+			}
+		}
+		litLen += runLength
+	}
+
+	return appendBitPackedChunks(res, lit, litLen, bitWidth, true)
+}
+
+// chunkCursor is copied by value (lit := cur) to bookmark the start of pending literals
+// while litLen tracks how many entries appendBitPackedChunks flushes.
+type chunkCursor[T rleInt] struct {
+	chunks [][]T
+	ci     int
+	off    int
+}
+
+func (c *chunkCursor[T]) skipEmpty() {
+	for c.ci < len(c.chunks) && c.off >= len(c.chunks[c.ci]) {
+		c.ci++
+		c.off = 0
+	}
+}
+
+func (c *chunkCursor[T]) done() bool { return c.ci >= len(c.chunks) }
+
+func (c *chunkCursor[T]) scanRun() (T, int) {
+	val := c.chunks[c.ci][c.off]
+	runLen := 0
+	for c.ci < len(c.chunks) {
+		s := c.chunks[c.ci]
+		i := c.off
+		for i < len(s) && s[i] == val {
+			i++
+		}
+		runLen += i - c.off
+		if i < len(s) {
+			c.off = i
+			return val, runLen
+		}
+		c.ci++
+		c.off = 0
+	}
+	return val, runLen
+}
+
+func appendBitPackedChunks[T rleInt](dst []byte, lit chunkCursor[T], count int, bitWidth int32, withHeader bool) []byte {
+	if count == 0 {
+		return dst
+	}
+	packCount := count
+	if withHeader {
+		packCount = (count + bitPackedGroup - 1) / bitPackedGroup * bitPackedGroup
+		header := (packCount/bitPackedGroup)<<1 | 1
+		dst = append(dst, WriteUnsignedVarInt(uint64(header))...)
+	}
+	if bitWidth == 0 {
+		return dst
+	}
+
+	bw := int(bitWidth)
+	packedBytes := (packCount*bw + 7) / 8
+	start := len(dst)
+	dst = slices.Grow(dst, packedBytes)[:start+packedBytes]
+	packed := dst[start:]
+	clear(packed)
+
+	bitOffset := 0
+	rem := count
+	for rem > 0 {
+		lit.skipEmpty()
+		s := lit.chunks[lit.ci][lit.off:]
+		if len(s) > rem {
+			s = s[:rem]
+		}
+		for _, v := range s {
+			value := uint64(int64(v))
+			for valueBits := bw; valueBits > 0; {
+				byteOffset := bitOffset / 8
+				offsetInByte := bitOffset % 8
+				bitsToWrite := min(8-offsetInByte, valueBits)
+				mask := uint64(1<<bitsToWrite) - 1
+				valueOffset := bw - valueBits
+				packed[byteOffset] |= byte((value>>valueOffset)&mask) << offsetInByte
+				bitOffset += bitsToWrite
+				valueBits -= bitsToWrite
+			}
+		}
+		rem -= len(s)
+		lit.off += len(s)
+	}
+	return dst
+}
+
+// prependRLELength prefixes an encoded RLE/bit-packed buffer with its 4-byte length, as v1 level streams require.
 func prependRLELength(rleBuf []byte) ([]byte, error) {
 	ln, err := Int32Length(len(rleBuf), "RLE length")
 	if err != nil {
@@ -81,60 +200,18 @@ func prependRLELength(rleBuf []byte) ([]byte, error) {
 	return append(res, rleBuf...), nil
 }
 
-func WriteBitPacked(vals []any, bitWidth int64, ifHeader bool) []byte {
-	ln := len(vals)
-	if ln <= 0 {
+func WriteBitPacked(vals []any, bitWidth int32, withHeader bool) []byte {
+	if len(vals) == 0 {
 		return nil
 	}
-	return writeBitPackedInt64(ToInt64(vals), bitWidth, ifHeader)
+	intVals := ToInt64(vals)
+	return appendBitPackedChunks(make([]byte, 0), chunkCursor[int64]{chunks: [][]int64{intVals}}, len(intVals), bitWidth, withHeader)
 }
 
 const (
 	rleRunThreshold = 8
 	bitPackedGroup  = 8
 )
-
-func writeRLEInt64(vals []int64, bitWidth int32) []byte {
-	res := make([]byte, 0)
-	literalStart := 0
-
-	for i := 0; i < len(vals); {
-		runEnd := i + 1
-		for runEnd < len(vals) && vals[runEnd] == vals[i] {
-			runEnd++
-		}
-
-		runStart := i
-		runLength := runEnd - runStart
-		if runLength >= rleRunThreshold {
-			literalLength := runStart - literalStart
-			alignment := (bitPackedGroup - literalLength%bitPackedGroup) % bitPackedGroup
-			if runLength-alignment >= rleRunThreshold {
-				if alignment > 0 {
-					runStart += alignment
-					runLength -= alignment
-				}
-				res = appendBitPackedRun(res, vals[literalStart:runStart], bitWidth)
-				res = appendRLERun(res, vals[runStart], runLength, bitWidth)
-				literalStart = runEnd
-			}
-		}
-		i = runEnd
-	}
-
-	return appendBitPackedRun(res, vals[literalStart:], bitWidth)
-}
-
-func appendBitPackedRun(dst []byte, vals []int64, bitWidth int32) []byte {
-	if len(vals) == 0 {
-		return dst
-	}
-
-	paddedLength := (len(vals) + bitPackedGroup - 1) / bitPackedGroup * bitPackedGroup
-	padded := make([]int64, paddedLength)
-	copy(padded, vals)
-	return append(dst, writeBitPackedInt64(padded, int64(bitWidth), true)...)
-}
 
 func appendRLERun(dst []byte, val int64, runLength int, bitWidth int32) []byte {
 	dst = append(dst, WriteUnsignedVarInt(uint64(runLength<<1))...)
@@ -143,32 +220,4 @@ func appendRLERun(dst []byte, val int64, runLength int, bitWidth int32) []byte {
 	binary.LittleEndian.PutUint64(valBuf[:], uint64(val))
 	byteCount := (bitWidth + 7) / 8
 	return append(dst, valBuf[:byteCount]...)
-}
-
-func writeBitPackedInt64(vals []int64, bitWidth int64, withHeader bool) []byte {
-	res := make([]byte, 0, (len(vals)*int(bitWidth)+7)/8+1)
-	if withHeader {
-		header := (len(vals)/bitPackedGroup)<<1 | 1
-		res = append(res, WriteUnsignedVarInt(uint64(header))...)
-	}
-	if bitWidth == 0 {
-		return res
-	}
-
-	packed := make([]byte, (len(vals)*int(bitWidth)+7)/8)
-	for i, val := range vals {
-		value := uint64(val)
-		bitOffset := i * int(bitWidth)
-		for valueBits := int(bitWidth); valueBits > 0; {
-			byteOffset := bitOffset / 8
-			offsetInByte := bitOffset % 8
-			bitsToWrite := min(8-offsetInByte, valueBits)
-			mask := uint64(1<<bitsToWrite) - 1
-			valueOffset := int(bitWidth) - valueBits
-			packed[byteOffset] |= byte((value>>valueOffset)&mask) << offsetInByte
-			bitOffset += bitsToWrite
-			valueBits -= bitsToWrite
-		}
-	}
-	return append(res, packed...)
 }

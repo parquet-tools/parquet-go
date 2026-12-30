@@ -67,56 +67,75 @@ func serializePage(page *Page, opt PageWriteOption, compressedData ...[]byte) er
 // pageValueResult holds the results from scanning one page's worth of values.
 type pageValueResult struct {
 	endIdx    int
-	numValues int32
+	numValues int
 	size      int64
 	minVal    any
 	maxVal    any
 	nullCount int64
 }
 
-// scanPageValues scans table values from startIdx to build one page, collecting stats.
-func scanPageValues(table *Table, startIdx int, pageSize int32, omitStats bool, funcTable common.FuncTable) (pageValueResult, error) {
-	totalLn := len(table.Values)
-	r := pageValueResult{endIdx: startIdx}
+type pageScanner struct {
+	buf       *TableBuffer
+	startIdx  int
+	pageSize  int32
+	omitStats bool
+	funcTable common.FuncTable
+}
 
-	for r.endIdx < totalLn {
+// scanPageValues scans buffer entries from startIdx to build one page, collecting stats.
+func scanPageValues(buf *TableBuffer, startIdx int, pageSize int32, omitStats bool, funcTable common.FuncTable) (pageValueResult, error) {
+	r := pageValueResult{endIdx: startIdx}
+	sc := pageScanner{buf: buf, startIdx: startIdx, pageSize: pageSize, omitStats: omitStats, funcTable: funcTable}
+	err := buf.forEachChunkRange(startIdx, buf.length, func(_ int, c *tableChunk, lo, hi int) (bool, error) {
+		return sc.scanChunk(c, lo, hi, &r)
+	})
+	return r, err
+}
+
+func (sc *pageScanner) scanChunk(c *tableChunk, lo, hi int, r *pageValueResult) (bool, error) {
+	maxDL := sc.buf.MaxDefinitionLevel
+	vals := c.values[lo:hi]
+	var dls, rls []int32
+	if c.dls != nil {
+		dls = c.dls[lo:hi]
+	}
+	if c.rls != nil {
+		rls = c.rls[lo:hi]
+	}
+	for j, v := range vals {
 		// The offset index needs pages to start rows, so past the budget a page runs on to the next
 		// repetition level 0, which in a flat column is the next value.
-		if r.endIdx > startIdx && r.size >= int64(pageSize) && table.RepetitionLevels[r.endIdx] == 0 {
-			break
+		if r.endIdx > sc.startIdx && r.size >= int64(sc.pageSize) && (rls == nil || rls[j] == 0) {
+			return false, nil
 		}
-		if table.DefinitionLevels[r.endIdx] != table.MaxDefinitionLevel {
+		if dls != nil && dls[j] != maxDL {
 			r.nullCount++
 			r.endIdx++
 			continue
 		}
-		if table.Values[r.endIdx] == nil {
-			if err := checkNilAtMaxDL(table.Schema, table, r.endIdx); err != nil {
-				return r, fmt.Errorf("page scan index %d: %w", r.endIdx, err)
-			}
+		if v == nil {
+			return false, fmt.Errorf("page scan index %d: %w", r.endIdx, checkNilAtMaxDL(sc.buf.Schema, r.endIdx))
 		}
 		r.numValues++
 		var elSize int64
-		if omitStats {
-			_, _, elSize = funcTable.MinMaxSize(nil, nil, table.Values[r.endIdx])
+		if sc.omitStats {
+			_, _, elSize = sc.funcTable.MinMaxSize(nil, nil, v)
 		} else {
-			r.minVal, r.maxVal, elSize = funcTable.MinMaxSize(r.minVal, r.maxVal, table.Values[r.endIdx])
+			r.minVal, r.maxVal, elSize = sc.funcTable.MinMaxSize(r.minVal, r.maxVal, v)
 		}
 		r.size += elSize
 		r.endIdx++
 	}
-	return r, nil
+	return true, nil
 }
 
 // pageStats is what a page builder measured about the values it is about to write. Both
 // builders hand one to setPageStats, so a column's statistics cannot depend on its encoding.
 type pageStats struct {
-	values      []any
-	defLevels   []int32
-	maxDefLevel int32
-	minVal      any
-	maxVal      any
-	nullCount   int64
+	slice     pageSlice
+	minVal    any
+	maxVal    any
+	nullCount int64
 }
 
 // setPageStats sets the statistics fields on a page from what its builder measured.
@@ -139,7 +158,7 @@ func setPageStats(page *Page, stats pageStats, omitStats bool, el *format.Schema
 	if isGeospatial {
 		// A GEOGRAPHY edge is not a straight line, so its vertices' box can miss the data between
 		// them. Arrow and parquet-java write no box for it either.
-		geo := computePageGeospatialStatistics(stats.values, stats.defLevels, stats.maxDefLevel, logT.IsSetGEOMETRY())
+		geo := computePageGeospatialStatistics(stats.slice, logT.IsSetGEOMETRY())
 		page.GeospatialBounds = geo.Bounds
 		page.GeospatialTypes = geo.Types
 		page.GeospatialBoundsUnknown = geo.BoundsUnknown
@@ -148,30 +167,35 @@ func setPageStats(page *Page, stats pageStats, omitStats bool, el *format.Schema
 }
 
 // compressAndSerializePage compresses the page data and serializes it.
-func compressAndSerializePage(page *Page, opt PageWriteOption) error {
+func compressAndSerializePage(page *Page, slice pageSlice, nonNullHint int, opt PageWriteOption) error {
 	if opt.DataPageVersion == 2 {
-		repLevels, defLevels, compressedValues, err := page.dataPageV2Compress(opt.CompressType, opt.Compressor)
+		repLevels, defLevels, compressedValues, err := page.dataPageV2Compress(slice, nonNullHint, opt.CompressType, opt.Compressor)
 		if err != nil {
 			return fmt.Errorf("compress data page v2: %w", err)
 		}
 		return serializePage(page, opt, repLevels, defLevels, compressedValues)
 	}
-	compressedData, err := page.dataPageCompress(opt.CompressType, opt.Compressor)
+	compressedData, err := page.dataPageCompress(slice, nonNullHint, opt.CompressType, opt.Compressor)
 	if err != nil {
 		return fmt.Errorf("compress data page: %w", err)
 	}
 	return serializePage(page, opt, compressedData)
 }
 
-func TableToDataPagesWithOption(table *Table, opt PageWriteOption) ([]*Page, int64, error) {
+// TableBufferToDataPagesWithOption converts a chunked TableBuffer to data pages.
+func TableBufferToDataPagesWithOption(buf *TableBuffer, opt PageWriteOption) ([]*Page, int64, error) {
+	return buildPlainDataPages(buf, 0, opt)
+}
+
+func buildPlainDataPages(buf *TableBuffer, start int, opt PageWriteOption) ([]*Page, int64, error) {
 	var totSize int64 = 0
-	totalLn := len(table.Values)
-	if totalLn == 0 {
+	totalLn := buf.Len()
+	if start >= totalLn {
 		return []*Page{}, 0, nil
 	}
 	res := make([]*Page, 0)
-	i := 0
-	pT, cT, logT, omitStats := table.Schema.Type, table.Schema.ConvertedType, table.Schema.LogicalType, table.Info.OmitStats
+	i := start
+	pT, cT, logT, omitStats := buf.Schema.Type, buf.Schema.ConvertedType, buf.Schema.LogicalType, buf.Info.OmitStats
 
 	for i < totalLn {
 		funcTable, err := common.FindFuncTable(pT, cT, logT)
@@ -179,42 +203,34 @@ func TableToDataPagesWithOption(table *Table, opt PageWriteOption) ([]*Page, int
 			return nil, 0, fmt.Errorf("find func table for given types [%v, %v, %v]: %w", pT, cT, logT, err)
 		}
 
-		scan, err := scanPageValues(table, i, opt.PageSize, omitStats, funcTable)
+		scan, err := scanPageValues(buf, i, opt.PageSize, omitStats, funcTable)
 		if err != nil {
 			return nil, 0, fmt.Errorf("scan page values at %d: %w", i, err)
 		}
 
+		slice := pageSlice{buf: buf, start: i, end: scan.endIdx}
+		if _, err := encoding.Int32Length(slice.len(), "page header value count"); err != nil {
+			return nil, 0, err
+		}
+
 		page := NewDataPage()
 		page.PageSize = opt.PageSize
-		page.Header.DataPageHeader.NumValues = scan.numValues
-		page.Header.Type = format.PageType_DATA_PAGE
-
-		page.DataTable = new(Table)
-		page.DataTable.RepetitionType = table.RepetitionType
-		page.DataTable.Path = table.Path
-		page.DataTable.MaxDefinitionLevel = table.MaxDefinitionLevel
-		page.DataTable.MaxRepetitionLevel = table.MaxRepetitionLevel
-		page.DataTable.Values = table.Values[i:scan.endIdx]
-		page.DataTable.DefinitionLevels = table.DefinitionLevels[i:scan.endIdx]
-		page.DataTable.RepetitionLevels = table.RepetitionLevels[i:scan.endIdx]
 
 		setPageStats(page, pageStats{
-			values:      page.DataTable.Values,
-			defLevels:   page.DataTable.DefinitionLevels,
-			maxDefLevel: page.DataTable.MaxDefinitionLevel,
-			minVal:      scan.minVal,
-			maxVal:      scan.maxVal,
-			nullCount:   scan.nullCount,
-		}, omitStats, table.Schema)
+			slice:     slice,
+			minVal:    scan.minVal,
+			maxVal:    scan.maxVal,
+			nullCount: scan.nullCount,
+		}, omitStats, buf.Schema)
 
-		page.Schema = table.Schema
+		page.Schema = buf.Schema
 		page.CompressType = opt.CompressType
-		page.Path = table.Path
-		page.Info = table.Info
+		page.Path = buf.Path
+		page.Info = buf.Info
 
-		page.computeLevelHistograms(page.DataTable.Values)
+		page.computeLevelHistograms(slice)
 
-		if err = compressAndSerializePage(page, opt); err != nil {
+		if err = compressAndSerializePage(page, slice, scan.numValues, opt); err != nil {
 			return nil, 0, fmt.Errorf("compress and serialize page at %d: %w", i, err)
 		}
 
@@ -237,59 +253,63 @@ type pageGeospatialStats struct {
 }
 
 // computePageGeospatialStatistics measures a page of geospatial data, its box only if measureBounds.
-func computePageGeospatialStatistics(values []any, definitionLevels []int32, maxDefinitionLevel int32, measureBounds bool) pageGeospatialStats {
-	if len(values) == 0 {
+func computePageGeospatialStatistics(slice pageSlice, measureBounds bool) pageGeospatialStats {
+	if slice.buf == nil || slice.len() == 0 {
 		return pageGeospatialStats{}
 	}
 
 	calc := types.NewBoundingBoxCalculator()
 	geoTypesMap := make(map[int32]bool)
 	stats := pageGeospatialStats{}
+	maxDL := slice.buf.MaxDefinitionLevel
 
-	for i, val := range values {
-		// Only process non-null values (those with the maximum definition level)
-		if i < len(definitionLevels) && definitionLevels[i] != maxDefinitionLevel {
-			continue
-		}
-		if val == nil {
-			continue
-		}
+	_ = slice.forEachChunk(func(_ int, vals []any, dls, _ []int32) error {
+		for i, val := range vals {
+			// Only process non-null values (those with the maximum definition level).
+			if dls != nil && dls[i] != maxDL {
+				continue
+			}
+			if val == nil {
+				continue
+			}
 
-		// Convert value to WKB bytes
-		var wkbBytes []byte
-		switch v := val.(type) {
-		case []byte:
-			wkbBytes = v
-		case string:
-			wkbBytes = []byte(v)
-		default:
-			// A geospatial column holding something that is not bytes holds a value
-			// with neither coordinates to measure nor a header to read.
-			stats.BoundsUnknown = true
-			stats.TypesUnknown = true
-			continue
-		}
+			// Convert value to WKB bytes.
+			var wkbBytes []byte
+			switch v := val.(type) {
+			case []byte:
+				wkbBytes = v
+			case string:
+				wkbBytes = []byte(v)
+			default:
+				// A geospatial column holding something that is not bytes holds a value
+				// with neither coordinates to measure nor a header to read.
+				stats.BoundsUnknown = true
+				stats.TypesUnknown = true
+				continue
+			}
 
-		// An empty value is not a null, which the definition level skipped, and WKB has no
-		// zero-byte form, so nothing here can measure it.
-		if len(wkbBytes) == 0 {
-			stats.BoundsUnknown = true
-			stats.TypesUnknown = true
-			continue
-		}
+			// An empty value is not a null, which the definition level skipped, and WKB has no
+			// zero-byte form, so nothing here can measure it.
+			if len(wkbBytes) == 0 {
+				stats.BoundsUnknown = true
+				stats.TypesUnknown = true
+				continue
+			}
 
-		if measureBounds {
-			_ = calc.AddWKB(wkbBytes)
-		}
+			if measureBounds {
+				_ = calc.AddWKB(wkbBytes)
+			}
 
-		// The type comes from the WKB header, which a Z or M geometry carries as plainly
-		// as a 2D one even though its coordinates cannot be placed.
-		if geoType, ok := extractGeometryType(wkbBytes); ok {
-			geoTypesMap[geoType] = true
-		} else {
-			stats.TypesUnknown = true
+			// The type comes from the WKB header, which a Z or M geometry carries as plainly
+			// as a 2D one even though its coordinates cannot be placed.
+			if geoType, ok := extractGeometryType(wkbBytes); ok {
+				geoTypesMap[geoType] = true
+			} else {
+				stats.TypesUnknown = true
+			}
 		}
-	}
+		return nil
+	})
 	stats.BoundsUnknown = stats.BoundsUnknown || calc.BoundsUnknown()
 
 	if !stats.TypesUnknown {

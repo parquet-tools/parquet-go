@@ -24,21 +24,26 @@ type jsonDecodeScratch struct {
 	decoder jsonRowDecoder
 	nodeBuf *nodePool
 	stack   []*jsonNode
-	tables  []*layout.Table
+	tables  []*layout.TableBuffer
 }
 
 type jsonEncodeTarget struct {
-	tables  []*layout.Table
+	tables  []*layout.TableBuffer
 	marks   []int // nil means index 0 per leaf
 	decoder *jsonRowDecoder
 	nodeBuf *nodePool
 	stack   []*jsonNode
 }
 
-func newJSONDecodeScratch(numLeaves int) *jsonDecodeScratch {
-	tables := make([]*layout.Table, numLeaves)
-	for i := range tables {
-		tables[i] = new(layout.Table)
+func newJSONDecodeScratch(leafTables []*layout.TableBuffer) *jsonDecodeScratch {
+	tables := make([]*layout.TableBuffer, len(leafTables))
+	for i, src := range leafTables {
+		tables[i] = &layout.TableBuffer{
+			MaxDefinitionLevel: src.MaxDefinitionLevel,
+			MaxRepetitionLevel: src.MaxRepetitionLevel,
+			// A scratch buffer holds one row (usually 1 entry per column), so avoid the 64-slot default.
+			InitialChunkCap: 1,
+		}
 	}
 	return &jsonDecodeScratch{
 		nodeBuf: newNodePool(16),
@@ -50,10 +55,7 @@ func (s *jsonDecodeScratch) reset() {
 	s.nodeBuf.reset()
 	s.stack = s.stack[:0]
 	for _, tbl := range s.tables {
-		clear(tbl.Values)
-		tbl.Values = tbl.Values[:0]
-		tbl.DefinitionLevels = tbl.DefinitionLevels[:0]
-		tbl.RepetitionLevels = tbl.RepetitionLevels[:0]
+		tbl.Reset()
 	}
 }
 
@@ -81,10 +83,10 @@ func (re *RowEncoder) encodeJSONInto(src any, dst *jsonEncodeTarget, opts []type
 		if dst.marks != nil {
 			start = dst.marks[i]
 		}
-		for j := start; j < len(tbl.Values); j++ {
-			v := tbl.Values[j]
+		for j := start; j < tbl.Len(); j++ {
+			v, dl, _ := tbl.At(j)
 			if v == nil {
-				if cn.isRequired && tbl.DefinitionLevels[j] == cn.maxDL {
+				if cn.isRequired && dl == cn.maxDL {
 					return 0, fmt.Errorf("column [%s]: nil value encountered for REQUIRED field", cn.exPath)
 				}
 				addedBytes += levelPairOverhead
@@ -147,7 +149,7 @@ func (re *RowEncoder) DecodeJSON(src any, opts ...types.ValueOption) (*JSONRow, 
 			re.jsonPool.Put(scratch)
 		}()
 	} else {
-		scratch = newJSONDecodeScratch(len(re.leafNodes))
+		scratch = newJSONDecodeScratch(re.tables)
 		defer scratch.reset()
 	}
 
@@ -165,7 +167,7 @@ func (re *RowEncoder) DecodeJSON(src any, opts ...types.ValueOption) (*JSONRow, 
 	return packJSONRow(re.jsonOwnerID, scratch.tables, addedBytes), nil
 }
 
-func packJSONRow(ownerID uint64, tables []*layout.Table, bufferedBytes int64) *JSONRow {
+func packJSONRow(ownerID uint64, tables []*layout.TableBuffer, bufferedBytes int64) *JSONRow {
 	row := &JSONRow{
 		ownerID:       ownerID,
 		bufferedBytes: bufferedBytes,
@@ -176,7 +178,7 @@ func packJSONRow(ownerID uint64, tables []*layout.Table, bufferedBytes int64) *J
 	total := 0
 	flat := true
 	for _, tbl := range tables {
-		n := len(tbl.Values)
+		n := tbl.Len()
 		total += n
 		if n != 1 {
 			flat = false
@@ -189,19 +191,17 @@ func packJSONRow(ownerID uint64, tables []*layout.Table, bufferedBytes int64) *J
 	dls, rls := row.levels[:total], row.levels[total:]
 	if flat {
 		for i, tbl := range tables {
-			row.values[i] = tbl.Values[0]
-			dls[i] = tbl.DefinitionLevels[0]
-			rls[i] = tbl.RepetitionLevels[0]
+			row.values[i], dls[i], rls[i] = tbl.At(0)
 		}
 		return row
 	}
 	row.offsets = make([]int32, len(tables)+1)
 	pos := 0
 	for i, tbl := range tables {
-		n := len(tbl.Values)
-		copy(row.values[pos:pos+n], tbl.Values)
-		copy(dls[pos:pos+n], tbl.DefinitionLevels)
-		copy(rls[pos:pos+n], tbl.RepetitionLevels)
+		n := tbl.Len()
+		for j := range n {
+			row.values[pos+j], dls[pos+j], rls[pos+j] = tbl.At(j)
+		}
 		pos += n
 		row.offsets[i+1] = int32(pos)
 	}
@@ -220,16 +220,12 @@ func (re *RowEncoder) AppendDecodedJSON(row *JSONRow) error {
 	dls, rls := row.levels[:total], row.levels[total:]
 	if row.offsets == nil {
 		for i, tbl := range re.tables {
-			tbl.Values = append(tbl.Values, row.values[i])
-			tbl.DefinitionLevels = append(tbl.DefinitionLevels, dls[i])
-			tbl.RepetitionLevels = append(tbl.RepetitionLevels, rls[i])
+			tbl.Append(row.values[i], dls[i], rls[i])
 		}
 	} else {
 		for i, tbl := range re.tables {
 			start, end := row.offsets[i], row.offsets[i+1]
-			tbl.Values = append(tbl.Values, row.values[start:end]...)
-			tbl.DefinitionLevels = append(tbl.DefinitionLevels, dls[start:end]...)
-			tbl.RepetitionLevels = append(tbl.RepetitionLevels, rls[start:end]...)
+			tbl.AppendSlice(row.values[start:end], dls[start:end], rls[start:end])
 		}
 	}
 	re.bufferedBytes += row.bufferedBytes

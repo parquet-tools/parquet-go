@@ -37,19 +37,23 @@ func (pw *ParquetWriter) writeBloomFilters() error {
 	return nil
 }
 
-func (pw *ParquetWriter) insertBloomValues(leaf int, table *layout.Table) {
+func (pw *ParquetWriter) insertBloomValues(leaf int, table *layout.TableBuffer) {
 	bf, ok := pw.bloomFilters[leaf]
 	if !ok || table.Schema.Type == nil {
 		return
 	}
-	for _, val := range table.Values {
-		if val == nil {
-			continue
+	typ := *table.Schema.Type
+	_ = table.ForEachValueSlice(0, table.Len(), func(vals []any) error {
+		for _, val := range vals {
+			if val == nil {
+				continue
+			}
+			if h, hashErr := bloomfilter.HashValue(val, typ); hashErr == nil {
+				bf.Insert(h)
+			}
 		}
-		if h, hashErr := bloomfilter.HashValue(val, *table.Schema.Type); hashErr == nil {
-			bf.Insert(h)
-		}
-	}
+		return nil
+	})
 }
 
 func (pw *ParquetWriter) serializeBloomFilters() error {

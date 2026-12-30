@@ -170,8 +170,11 @@ type Page struct {
 	// for other types and for unmeasured pages, which withholds the chunk's total.
 	UnencodedByteArrayDataBytes *int64
 
-	// dictionaryIndices are retained until row-group finalization.
+	// dictionaryIndices and encoded level buffers are retained until row-group finalization.
 	dictionaryIndices []int32
+	dictDefLevelBuf   []byte
+	dictRepLevelBuf   []byte
+	dictNumValues     int
 
 	// compressor is the reader's compressor for later decompression of the page, or nil for
 	// DefaultCompressor.
