@@ -13,7 +13,7 @@ import (
 
 // inspectChunk opens the column chunk at position colIndex of a row group for page inspection.
 func (pr *ParquetReader) inspectChunk(ctx context.Context, rgIndex, colIndex int) (*inspectedChunk, error) {
-	if err := pr.setContext(ctx); err != nil {
+	if err := checkContext(ctx); err != nil {
 		return nil, err
 	}
 	if rgIndex < 0 || rgIndex >= len(pr.Footer.RowGroups) {
@@ -31,7 +31,7 @@ func (pr *ParquetReader) inspectChunk(ctx context.Context, rgIndex, colIndex int
 	if err != nil {
 		return nil, err
 	}
-	if chunk.decryptor, err = pr.pageInspectionDecryptor(rg, chunk.column, int16(rgIndex), int16(colIndex)); err != nil {
+	if chunk.decryptor, err = pr.pageInspectionDecryptor(ctx, rg, chunk.column, int16(rgIndex), int16(colIndex)); err != nil {
 		return nil, chunk.chunkError(err)
 	}
 	// A page must not run into what follows its chunk; a range that is invalid is reported when it is read.
@@ -153,9 +153,9 @@ func noDictionaryPageError(chunk chunkRef) error {
 
 // pageInspectionDecryptor returns a PageDecryptor for an encrypted column, nil for plaintext,
 // using rowGroupOrdinal when the row group has no ordinal.
-func (pr *ParquetReader) pageInspectionDecryptor(rg *format.RowGroup, column *format.ColumnChunk, rowGroupOrdinal, columnOrdinal int16) (*layout.PageDecryptor, error) {
+func (pr *ParquetReader) pageInspectionDecryptor(ctx context.Context, rg *format.RowGroup, column *format.ColumnChunk, rowGroupOrdinal, columnOrdinal int16) (*layout.PageDecryptor, error) {
 	if hiddenChunk(column) {
-		return nil, pr.hiddenChunkError(column)
+		return nil, pr.hiddenChunkError(ctx, column)
 	}
 	if column == nil || column.GetCryptoMetadata() == nil {
 		return nil, nil
@@ -168,7 +168,7 @@ func (pr *ParquetReader) pageInspectionDecryptor(rg *format.RowGroup, column *fo
 	if err != nil {
 		return nil, fmt.Errorf("footer AAD: %w", err)
 	}
-	key, err := pr.resolveColumnKey(column)
+	key, err := pr.resolveColumnKey(ctx, column)
 	if err != nil {
 		return nil, fmt.Errorf("resolve column key: %w", err)
 	}

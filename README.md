@@ -1545,7 +1545,7 @@ The built-in converter reads and writes the seven basic geometries — `Point`, 
 
 Use `WithNP(n)` to set the number of parallel goroutines. The default is 4.
 
-`WithNP` controls parallel work performed inside a single operation. It does not make concurrent method calls on one reader or writer safe. Callers must serialize all operations on each `Reader`, `ColumnReader`, `Writer`, `CSVWriter`, or `JSONWriter` instance. In particular, writes must not overlap other writes, flushes, or finalization, and reads must not overlap other reads, skips, inspection operations, resets, or closing.
+`WithNP` controls parallel work performed inside a single operation. It does not make concurrent method calls on one reader or writer safe. Callers must serialize all operations on each `Writer`, `CSVWriter`, or `JSONWriter` instance—writes must not overlap other writes, flushes, or finalization. Callers must also serialize all operations on each `Reader` or `ColumnReader` instance, with one exception: `GetFirstDataPageHeader`, `GetAllPageHeaders`, and `ReadDictionaryPageValues` may be called concurrently with each other on one open reader, as long as they do not overlap with any other method. When `WithKeyRetriever` is configured, the retriever may be called concurrently if parallel page inspection resolves distinct key metadata.
 
 Separate reader or writer instances do not share mutable library state and may be used concurrently. `io.ReaderAt` is stateless and its implementations must allow concurrent calls, so several readers can share one, such as an `*os.File` or an adapter's reader. To read the same file concurrently, construct a separate `Reader` for each goroutine over the same `io.ReaderAt`:
 
@@ -1563,7 +1563,7 @@ if err != nil {
 // reader1 and reader2 may now be used by separate goroutines.
 ```
 
-Schema replacement uses context values from the latest reader operation and detaches its cancellation. Constructors honor their supplied context throughout schema initialization.
+Schema replacement uses context values from the latest reader operation (excluding `GetFirstDataPageHeader`, `GetAllPageHeaders`, and `ReadDictionaryPageValues`, which do not record their context on the reader) and detaches its cancellation. Constructors honor their supplied context throughout schema initialization.
 
 Each `Reader` has its own logical position; reads through one do not advance the other. `Close` releases the reader's buffers and closes a file only if `OpenFile` or `OpenColumnFile` opened it. A `SetSchemaFromJSON` call that fails keeps the reader's previous schema and buffers.
 

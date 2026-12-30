@@ -206,7 +206,7 @@ func (cbt *ColumnBufferType) advanceRowGroup() error {
 	// A hidden chunk fails before the cursor moves, so every later read stops on it, never past it.
 	i, err := cbt.chunkIndex(cbt.RowGroupIndex)
 	if err == nil && i >= 0 && hiddenChunk(rowGroups[cbt.RowGroupIndex].GetColumns()[i]) {
-		return &deferredChunkError{err: cbt.Reader.hiddenChunkError(rowGroups[cbt.RowGroupIndex].GetColumns()[i])}
+		return &deferredChunkError{err: cbt.Reader.hiddenChunkError(cbt.context(), rowGroups[cbt.RowGroupIndex].GetColumns()[i])}
 	}
 	cbt.RowGroupIndex++
 	if cbt.Reader != nil {

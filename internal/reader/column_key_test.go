@@ -58,7 +58,7 @@ func TestResolveColumnKey(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			got, err := pr.resolveColumnKey(columnKeyChunk(tt.cryptoPath))
+			got, err := pr.resolveColumnKey(t.Context(), columnKeyChunk(tt.cryptoPath))
 			if !tt.found {
 				require.ErrorIs(t, err, ErrColumnKeyRequired)
 				require.ErrorContains(t, err, "for column "+columnpath.Format(tt.cryptoPath))
@@ -95,7 +95,7 @@ func TestColumnKeySharedParent(t *testing.T) {
 				WithColumnKey(tc.pathA, keyA), WithColumnKey(columnpath.Path{"g", "b"}, keyB))
 			require.NoError(t, pr.resolveColumnKeyPaths(sh))
 			for path, want := range map[string][]byte{"a": keyA, "b": keyB} {
-				got, err := pr.resolveColumnKey(columnKeyChunk([]string{"g", path}))
+				got, err := pr.resolveColumnKey(t.Context(), columnKeyChunk([]string{"g", path}))
 				require.NoError(t, err)
 				require.Equal(t, want, got)
 			}
@@ -121,10 +121,10 @@ func TestColumnKeyLeafBesideGroup(t *testing.T) {
 		pr := &ParquetReader{}
 		applyReaderOptionsForTest(t, pr, WithCaseInsensitive(caseInsensitive), WithColumnKey(columnpath.Path{"c"}, key))
 		require.NoError(t, pr.resolveColumnKeyPaths(sh))
-		got, err := pr.resolveColumnKey(columnKeyChunk([]string{"c"}))
+		got, err := pr.resolveColumnKey(t.Context(), columnKeyChunk([]string{"c"}))
 		require.NoError(t, err)
 		require.Equal(t, key, got)
-		_, err = pr.resolveColumnKey(columnKeyChunk([]string{"c", "d"}))
+		_, err = pr.resolveColumnKey(t.Context(), columnKeyChunk([]string{"c", "d"}))
 		require.ErrorIs(t, err, ErrColumnKeyRequired)
 	}
 }

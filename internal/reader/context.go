@@ -14,11 +14,15 @@ func (pr *ParquetReader) context() context.Context {
 	return pr.ctx
 }
 
-func (pr *ParquetReader) setContext(ctx context.Context) error {
+func checkContext(ctx context.Context) error {
 	if ctx == nil {
 		return perr.Errorf(perr.ErrInvalidOption, "context is nil")
 	}
-	if err := ctx.Err(); err != nil {
+	return ctx.Err()
+}
+
+func (pr *ParquetReader) setContext(ctx context.Context) error {
+	if err := checkContext(ctx); err != nil {
 		return err
 	}
 	pr.ctx = ctx

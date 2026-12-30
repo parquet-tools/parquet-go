@@ -81,7 +81,7 @@ func (pr *ParquetReader) locateColumnChunk(rowGroupIndex int, index int32) (*for
 		return nil, nil, 0, fmt.Errorf("column %s not found in row group %d", columnDisplayName(pr.SchemaHandler, index), rowGroupIndex)
 	}
 	if hiddenChunk(rg.Columns[i]) {
-		return nil, nil, 0, pr.hiddenChunkError(rg.Columns[i])
+		return nil, nil, 0, pr.hiddenChunkError(pr.context(), rg.Columns[i])
 	}
 	return rg, rg.Columns[i], i, nil
 }
@@ -182,7 +182,7 @@ func (pr *ParquetReader) bloomFilterLocation(rowGroupIndex, columnOrdinal int, r
 	if err != nil {
 		return 0, nil, fmt.Errorf("footer AAD: %w", err)
 	}
-	key, err := pr.resolveColumnKey(columnChunk)
+	key, err := pr.resolveColumnKey(pr.context(), columnChunk)
 	if err != nil {
 		return 0, nil, fmt.Errorf("resolve column key: %w", err)
 	}
