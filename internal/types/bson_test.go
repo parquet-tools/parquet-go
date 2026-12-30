@@ -565,7 +565,7 @@ func bsonBenchCases(t require.TestingT) []bsonBenchCase {
 				_, err := strToBSON(text, byteArrayType)
 				return err
 			}},
-			// The v3.8.3 rendering, which README's BSON Values quotes the rest against.
+			// Baseline rendering for the BSON comparisons in docs/values.md.
 			bsonBenchCase{shape.name + "/read_v3_8_3_map", size, func() error {
 				var out map[string]any
 				return bson.Unmarshal(shape.raw, &out)

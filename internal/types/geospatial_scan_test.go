@@ -541,8 +541,7 @@ func TestGeospatialHelpers(t *testing.T) {
 	}
 }
 
-// BenchmarkGeospatial measures each mode's rendering against raw mode, which README's
-// Geospatial Values points at as the cheaper reading.
+// BenchmarkGeospatial compares the rendering modes in docs/geospatial.md with raw mode.
 func BenchmarkGeospatial(b *testing.B) {
 	wkb := string(createSimpleWKBPoint(1.23456789, 2, true))
 	lT := createGeometryLogicalType("OGC:CRS84")

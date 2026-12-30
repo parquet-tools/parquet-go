@@ -1,17 +1,17 @@
-# Library Compatibility
+# Library compatibility
 
 This document compares how other Parquet libraries across Go, C++, Rust, Java, Python, and JavaScript interoperate with `github.com/parquet-tools/parquet-go`. For Go-to-Parquet type mappings within this library, see [type-mapping.md](type-mapping.md). For CLI and command-line utility compatibility, see [parquet-tools compatibility](https://github.com/hangxie/parquet-tools/blob/main/compatibility.md).
 
 ## Contents
 
-- [Verification Environment](#verification-environment)
-- [Nullability, Nested Containers, and Integers](#nullability-nested-containers-and-integers)
-- [Decimals, Dates, Times, and Timestamps](#decimals-dates-times-and-timestamps)
-- [Binary, Text, Fixed-Length, and VARIANT](#binary-text-fixed-length-and-variant)
-- [Bidirectional Write Differences](#bidirectional-write-differences)
-- [Cross-Library Lossy Round Trips](#cross-library-lossy-round-trips)
+- [Verification environment](#verification-environment)
+- [Nullability, nested containers, and integers](#nullability-nested-containers-and-integers)
+- [Decimals, dates, times, and timestamps](#decimals-dates-times-and-timestamps)
+- [Binary, text, fixed-length, and VARIANT](#binary-text-fixed-length-and-variant)
+- [Bidirectional write differences](#bidirectional-write-differences)
+- [Cross-library lossy round trips](#cross-library-lossy-round-trips)
 
-## Verification Environment
+## Verification environment
 
 Files written by `parquet` (covering nullability, nested `LIST`/`MAP`, `MAP` without value, all four `DECIMAL` encodings, `DATE`/`TIME`/`TIMESTAMP`/`INT96`, signed and unsigned integers up to `UINT_64`, binary/text/`JSON`/`ENUM`/`BSON`/`UUID`/`FLOAT16`/`INTERVAL`, and `VARIANT`) were read across nine Parquet libraries, and files written by PyArrow and DuckDB (plus pinned fixtures from `apache/parquet-testing` and `hangxie/parquet-tools`) were read back by `parquet`:
 
@@ -28,7 +28,7 @@ Files written by `parquet` (covering nullability, nested `LIST`/`MAP`, `MAP` wit
 | `hyparquet` | JavaScript | `1.35.3` | `parquetReadObjects` (default `utf8: true`) |
 | `fastparquet` (with pandas `3.1.2`) | Python | `2026.11.0` | `fastparquet.ParquetFile(...).to_pandas()` |
 
-## Nullability, Nested Containers, and Integers
+## Nullability, nested containers, and integers
 
 Libraries appear in the same order across all three comparison tables.
 
@@ -44,7 +44,7 @@ Libraries appear in the same order across all three comparison tables.
 | `hyparquet` | 3-state preserved | `null` | Exact | Stringified key | Struct `{key_value:[{key}]}` | Exact (`UINT_64` as `BigInt`) |
 | `fastparquet` | Flattened (loses null struct); errors with `REPEATED`+`UNKNOWN` | `Int32` (all null) | `None` / corrupted | Corrupted values | `None` | Exact (`int8`..`uint64`) |
 
-## Decimals, Dates, Times, and Timestamps
+## Decimals, dates, times, and timestamps
 
 | Library | `DECIMAL` (`INT32` / `INT64` / `FLBA` / `BA`) | `DATE` | `TIME` (`ms` / `us` / `ns`) | `TIMESTAMP` (`ms` / `us` / `ns`, UTC vs local) | `INT96` |
 | --- | --- | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ Libraries appear in the same order across all three comparison tables.
 | `hyparquet` | Lossy (JS `Number` / float64) | JS `Date` | Raw `Number` / `BigInt` | Lossy (JS `Date`: ms-only, UTC) | Lossy (JS `Date`: ms-only, UTC) |
 | `fastparquet` | Lossy (`float64`) | `datetime64[ns]` (`1677..2262`) | `timedelta64` (`ms`/`us`); `ns` raw `int64` | Lossy (drops UTC vs local) | `datetime64[ns]` |
 
-## Binary, Text, Fixed-Length, and VARIANT
+## Binary, text, fixed-length, and VARIANT
 
 All nine libraries read `STRING` (legacy `UTF8`) identically as UTF-8 text.
 
@@ -74,13 +74,13 @@ All nine libraries read `STRING` (legacy `UTF8`) identically as UTF-8 text.
 | `hyparquet` | UTF-8 string (`utf8:false` for bytes) | Parsed JS value | `string` | Rejected | `Uint8Array` | Dashed string | `Number` | Rejected | Decoded (`null` collapses absent/`0x00`) |
 | `fastparquet` | `bytes` | Parsed dict/list | `bytes` | Fails (needs `bson` pkg) | Strips trailing `0x00` | `bytes` | `bytes` | Fails | Flattened + Thrift warning |
 
-## Bidirectional Write Differences
+## Bidirectional write differences
 
 - **PyArrow `DECIMAL`:** PyArrow writes `pa.decimal32(9, 2)` and `pa.decimal64(18, 4)` using `FIXED_LEN_BYTE_ARRAY(4)` and `FIXED_LEN_BYTE_ARRAY(8)` rather than `INT32`/`INT64` (DuckDB writes `INT32`/`INT64`). `parquet.Reader[any]` and `parquet.ConvertToJSONFriendly` read both transparently, but a typed Go struct declaring `int32`/`int64` expects the integer physical type.
 - **DuckDB shredded `VARIANT`:** DuckDB writes shredded `VARIANT` columns (`metadata`/`value`/`typed_value`), which `parquet` reads and reconstructs accurately.
 - **Spark `VARIANT` spec version:** Spark `4.3.0` rejects `type=VARIANT` unless `logicaltype=VARIANT, logicaltype.specification_version=1` is set on the struct tag (`Unrecognized Parquet type: VARIANT(0)`).
 
-## Cross-Library Lossy Round Trips
+## Cross-library lossy round trips
 
 | Area | Library | What loses information | Mitigation |
 | --- | --- | --- | --- |

@@ -1,6 +1,6 @@
 name: Test data cache
 
-# A pull request restores only its own caches and main's, and the build runs only on pull requests,
+# A pull request restores only its own caches and main's,
 # so main saves the cache when the download list may change and restores it daily to keep it from eviction.
 on:
   push:

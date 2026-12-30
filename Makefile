@@ -66,7 +66,11 @@ ALL_MODULES := . $(SUBMODULES)
 .EXPORT_ALL_VARIABLES:
 
 .PHONY: all
-all: deps tools format lint test example  ## Build all common targets
+all: deps tools format lint check-docs test example  ## Build all common targets
+
+.PHONY: check-docs
+check-docs:  ## Check local links and run the README Quick Start
+	@$(PYTHON) scripts/check-docs.py
 
 .PHONY: format
 format: tools  ## Format all go code

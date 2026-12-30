@@ -1,22 +1,22 @@
-# Go-to-Parquet Type Mapping Matrix
+# Go-to-Parquet type mapping matrix
 
-This document summarizes Go-to-Parquet mappings in `github.com/parquet-tools/parquet-go` across struct tags, inferred `parquet.Reader[any]` reads, typed `parquet.Reader[T]` / `parquet.Writer[T]` calls, and `parquet.ConvertToJSONFriendly`, alongside Go round-trip boundaries and the pinned fixtures verified in `make test`. Detailed per-type rules live in [README.md](README.md#type-system), and library interoperability with other Parquet implementations lives in [compatibility.md](compatibility.md).
+This document summarizes Go-to-Parquet mappings in `github.com/parquet-tools/parquet-go` across struct tags, inferred `parquet.Reader[any]` reads, typed `parquet.Reader[T]` / `parquet.Writer[T]` calls, and `parquet.ConvertToJSONFriendly`, alongside Go round-trip boundaries and the pinned fixtures verified in `make test`. Detailed per-type rules live in [Type system](types.md), and library interoperability with other Parquet implementations lives in [compatibility.md](compatibility.md).
 
 ## Contents
 
-- [Nullability and Repetition](#nullability-and-repetition)
+- [Nullability and repetition](#nullability-and-repetition)
 - [Nested LIST and MAP](#nested-list-and-map)
 - [Decimals](#decimals)
-- [Dates, Times, Timestamps, and INT96](#dates-times-timestamps-and-int96)
-- [Signed and Unsigned Integers](#signed-and-unsigned-integers)
-- [Binary, Text, and Fixed-Length Logical Types](#binary-text-and-fixed-length-logical-types)
+- [Dates, times, timestamps, and INT96](#dates-times-timestamps-and-int96)
+- [Signed and unsigned integers](#signed-and-unsigned-integers)
+- [Binary, text, and fixed-length logical types](#binary-text-and-fixed-length-logical-types)
 - [VARIANT](#variant)
-- [Lossy Go Round Trips](#lossy-go-round-trips)
-- [Pinned Upstream Fixtures](#pinned-upstream-fixtures)
+- [Lossy Go round trips](#lossy-go-round-trips)
+- [Pinned upstream fixtures](#pinned-upstream-fixtures)
 
-## Nullability and Repetition
+## Nullability and repetition
 
-See [Repetition Types](README.md#repetition-types) and [Go Struct Tags](README.md#go-struct-tags) for schema construction rules. In tagged structs, pointer fields, pointer `LIST` elements, and pointer `MAP` values default to `OPTIONAL` and cannot be tagged `REQUIRED`. With a separate `REQUIRED` schema (e.g. `parquet.WithSchema`), a nil pointer or nil map value fails `Write`.
+See [Repetition types](types.md#repetition-types) and [Go struct tags](schema.md#go-struct-tags) for schema construction rules. In tagged structs, pointer fields, pointer `LIST` elements, and pointer `MAP` values default to `OPTIONAL` and cannot be tagged `REQUIRED`. With a separate `REQUIRED` schema (e.g. `parquet.WithSchema`), a nil pointer or nil map value fails `Write`.
 
 | Parquet shape | Go struct write type | `Reader[any]` inferred type | `ConvertToJSONFriendly` | Absent vs empty / null preservation |
 | --- | --- | --- | --- | --- |
@@ -33,7 +33,7 @@ See [Repetition Types](README.md#repetition-types) and [Go Struct Tags](README.m
 
 ## Nested LIST and MAP
 
-Go struct tags carry only one level of `key*` / `value*` attributes, so direct `LIST`-of-`LIST`, `LIST`-of-`MAP`, `MAP`-of-`LIST`, and `MAP`-of-`MAP` schemas require a JSON schema (or `*parquet.SchemaHandler`) or wrapper structs. See [Repetition Types](README.md#repetition-types) for legacy `LIST` handling and canonical write names.
+Go struct tags carry only one level of `key*` / `value*` attributes, so direct `LIST`-of-`LIST`, `LIST`-of-`MAP`, `MAP`-of-`LIST`, and `MAP`-of-`MAP` schemas require a JSON schema (or `*parquet.SchemaHandler`) or wrapper structs. See [Repetition types](types.md#repetition-types) for legacy `LIST` handling and canonical write names.
 
 | Parquet shape | How to declare for write | `Reader[any]` inferred type | `ConvertToJSONFriendly` | Notes |
 | --- | --- | --- | --- | --- |
@@ -51,7 +51,7 @@ When pairing a Go struct with a JSON schema via `parquet.WithSchema`, set `innam
 
 ## Decimals
 
-See [DECIMAL Values](README.md#decimal-values) for precision, rounding, and text-writer rules.
+See [DECIMAL values](types.md#decimal-values) for precision, rounding, and text-writer rules.
 
 | Physical type | Precision limit | Go struct type | `Reader[any]` inferred type | `ConvertToJSONFriendly` | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -62,9 +62,9 @@ See [DECIMAL Values](README.md#decimal-values) for precision, rounding, and text
 
 `Reader[any]` returns the physical `int32`, `int64`, or `[]byte` without applying `scale`; use `parquet.ConvertDecimalValue` or `parquet.ConvertToJSONFriendly` for scaled values.
 
-## Dates, Times, Timestamps, and INT96
+## Dates, times, timestamps, and INT96
 
-See [TIME Values](README.md#time-values), [TIMESTAMP Values](README.md#timestamp-values), and [INT96 Values](README.md#int96-values) for range, parsing, and timezone helper details.
+See [TIME values](types.md#time-values), [TIMESTAMP values](types.md#timestamp-values), and [INT96 values](types.md#int96-values) for range, parsing, and timezone helper details.
 
 | Logical / physical type | Physical type | Go struct type | `Reader[any]` inferred type | `ConvertToJSONFriendly` | Range and timezone notes |
 | --- | --- | --- | --- | --- | --- |
@@ -76,9 +76,9 @@ See [TIME Values](README.md#time-values), [TIMESTAMP Values](README.md#timestamp
 | `TIMESTAMP` (`NANOS`) UTC / local | `INT64` | `int64` (epoch ns) | `int64` | RFC 3339 with `Z` / ISO 8601 without `Z` | No `ConvertedType`. Go `time.Time` helpers and text writers cover `1677-09-21` to `2262-04-11`. |
 | `INT96` (deprecated) | `INT96` (12 bytes) | `[]byte` (len 12) | `[]byte` | ISO 8601 UTC with 9 fractional digits | Signed `int32` Julian day spans year `-5884323` to `5874898`. |
 
-## Signed and Unsigned Integers
+## Signed and unsigned integers
 
-See [Primitive Types](README.md#primitive-types) for range checking and cross-width read conversions.
+See [Primitive types](types.md#primitive-types) for range checking and cross-width read conversions.
 
 | Logical type | Physical type | Go struct write types | `Reader[any]` inferred type | `ConvertToJSONFriendly` | Sign notes |
 | --- | --- | --- | --- | --- | --- |
@@ -88,9 +88,9 @@ See [Primitive Types](README.md#primitive-types) for range checking and cross-wi
 | `UINT_32` | `INT32` | `uint32` (or `int32` bit pattern; wider fitting `[0, 2^32-1]`) | `int32` (raw bits: `MaxUint32` is `-1`) | `uint32` (`4294967295`) | Typed reads into `uint32`/`int64`/`uint64` decode unsigned; `int32` and `any` keep raw bits. |
 | `UINT_64` | `INT64` | `uint64` (or `int64` bit pattern) | `int64` (raw bits: `MaxUint64` is `-1`) | `uint64` (`18446744073709551615`) | Typed reads into `uint64` decode unsigned; `int64` and `any` keep raw bits. |
 
-## Binary, Text, and Fixed-Length Logical Types
+## Binary, text, and fixed-length logical types
 
-See [string versus `[]byte`](README.md#string-versus-byte), [BSON Values](README.md#bson-values), and [UUID Values](README.md#uuid-values) for Go field rules and `WithByteSlices(true)`.
+See [string versus `[]byte`](types.md#string-versus-byte), [BSON values](values.md#bson-values), and [UUID values](types.md#uuid-values) for Go field rules and `WithByteSlices(true)`.
 
 | Logical / physical type | Physical type | Accepted Go struct types | `Reader[any]` inferred type | `ConvertToJSONFriendly` | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -106,7 +106,7 @@ See [string versus `[]byte`](README.md#string-versus-byte), [BSON Values](README
 
 ## VARIANT
 
-Writers emit unshredded `VARIANT` groups (`REQUIRED` `metadata` and `value` `BYTE_ARRAY` children) and reject shredded schemas at construction time; readers decode both unshredded and shredded `VARIANT` groups. See [Reading Values](README.md#reading-values) for optional VARIANT null-state details and conflict rules.
+Writers emit unshredded `VARIANT` groups (`REQUIRED` `metadata` and `value` `BYTE_ARRAY` children) and reject shredded schemas at construction time; readers decode both unshredded and shredded `VARIANT` groups. See [VARIANT fields](values.md#variant-fields) for optional VARIANT null-state details and conflict rules.
 
 | Go type | Direction | Absent column | Present VARIANT null (`0x00`) | Value |
 | --- | --- | --- | --- | --- |
@@ -119,7 +119,7 @@ Writers emit unshredded `VARIANT` groups (`REQUIRED` `metadata` and `value` `BYT
 | `REPEATED` `[][]byte` (or other typed slices) | Write-only | 0 elements | N/A | each element encoded as a VARIANT value; read back as `[]any` or `[]parquet.Variant` |
 | `LIST` / `MAP` of `any` or `parquet.Variant` | Read & write | `nil` / empty container | element/value encoding `0x00` | container of VARIANT values (other element/value types are write-only) |
 
-## Lossy Go Round Trips
+## Lossy Go round trips
 
 | Area | What loses information | Cause | Mitigation |
 | --- | --- | --- | --- |
@@ -132,9 +132,9 @@ Writers emit unshredded `VARIANT` groups (`REQUIRED` `metadata` and `value` `BYT
 | Out-of-range `TIMESTAMP` in JSON/CSV text | Years outside `0000..9999` | Text writers reject ISO strings outside 4-digit years. | Supply the signed integer tick count in the column's unit. |
 | `VARIANT` through `any` | `DATE` (years `0000..9999`), `TIME`, `TIMESTAMP`, `DECIMAL`, `UUID`, and `BINARY` | `parquet.ConvertVariantValue` preserves `int8`, `int16`, `int32`, `int64`, `float32`, `float64`, `bool`, and `nil`, but decodes those logical types and `BINARY` (as base64) into plain `string` values, making them indistinguishable from strings on re-encode. | Read and write as `parquet.Variant` / `*parquet.Variant` to preserve encoded bytes. |
 
-## Pinned Upstream Fixtures
+## Pinned upstream fixtures
 
-The test suite verifies representative mappings against upstream fixtures downloaded by `make testdata` from the commits pinned in [Makefile](Makefile):
+The test suite verifies representative mappings against upstream fixtures downloaded by `make testdata` from the commits pinned in [Makefile](../Makefile):
 
 | Fixture | Origin | Coverage |
 | --- | --- | --- |
