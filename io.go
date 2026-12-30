@@ -1,4 +1,3 @@
-// Package parquet reads and writes Apache Parquet files.
 package parquet
 
 import "context"

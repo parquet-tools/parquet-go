@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"reflect"
@@ -816,4 +817,42 @@ func TestTypeMappingRoundTrip(t *testing.T) {
 		require.Equal(t, []byte{0x00}, gotVal[1].Opt.Value)
 		require.Equal(t, vObj, gotVal[2].Opt)
 	})
+}
+
+func Example() {
+	type Student struct {
+		Name string `parquet:"name=name, type=BYTE_ARRAY, logicaltype=STRING"`
+		Age  int32  `parquet:"name=age, type=INT32"`
+	}
+
+	ctx := context.Background()
+	var buf bytes.Buffer
+	w, err := parquet.NewWriter[Student](ctx, &buf)
+	if err != nil {
+		panic(err)
+	}
+	for _, s := range []Student{{Name: "Alice", Age: 20}, {Name: "Bob", Age: 22}} {
+		if err := w.Write(ctx, s); err != nil {
+			panic(err)
+		}
+	}
+	if err := w.CloseContext(ctx); err != nil {
+		panic(err)
+	}
+
+	r, err := parquet.NewReader[Student](ctx, bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = r.CloseContext(ctx) }()
+
+	for row, err := range r.Rows(ctx) {
+		if err != nil {
+			panic(err)
+		}
+		fmt.Printf("%s: %d\n", row.Name, row.Age)
+	}
+	// Output:
+	// Alice: 20
+	// Bob: 22
 }

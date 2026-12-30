@@ -1,3 +1,4 @@
+// Package s3 provides Amazon S3 Reader and Writer adapters using AWS SDK for Go v2.
 package s3
 
 import (

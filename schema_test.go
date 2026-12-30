@@ -2,12 +2,14 @@ package parquet_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/parquet-tools/parquet-go"
+	"github.com/parquet-tools/parquet-go/format"
 )
 
 type invalidAnnotationRow struct {
@@ -79,4 +81,41 @@ func TestReadWithConflictingSchema(t *testing.T) {
 	}
 	_, err = parquet.NewWriter[invalidAnnotationRow](ctx, &bytes.Buffer{})
 	require.Error(t, err)
+}
+
+func TestSchemaHelpers(t *testing.T) {
+	require.Equal(t, "User_id", parquet.StringToVariableName("user_id"))
+
+	shJSON, err := parquet.NewSchemaHandlerFromJSON(`{"Tag":"name=root","Fields":[{"Tag":"name=x,type=INT32"}]}`)
+	require.NoError(t, err)
+	idx, err := shJSON.Lookup(parquet.ColumnPath{"x"})
+	require.NoError(t, err)
+	require.Equal(t, int32(1), idx)
+
+	shMeta, err := parquet.NewSchemaHandlerFromMetadata([]string{"name=x,type=INT32"})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), shMeta.GetColumnNum())
+
+	numChildren := int32(1)
+	shList, err := parquet.NewSchemaHandlerFromSchemaList([]*format.SchemaElement{
+		{Name: "root", NumChildren: &numChildren},
+		{Name: "x", Type: format.TypePtr(format.Type_INT32)},
+	})
+	require.NoError(t, err)
+
+	shCopy, err := parquet.NewSchemaHandlerFromSchemaHandler(shList)
+	require.NoError(t, err)
+	idx, err = shCopy.Lookup(parquet.ColumnPath{"x"})
+	require.NoError(t, err)
+	require.Equal(t, int32(1), idx)
+
+	minBuf := binary.LittleEndian.AppendUint32(nil, 10)
+	maxBuf := binary.LittleEndian.AppendUint32(nil, 20)
+	minVal, maxVal, err := parquet.DecodeStatisticsMinMax(
+		shCopy.SchemaElements[idx],
+		&format.Statistics{MinValue: minBuf, MaxValue: maxBuf},
+	)
+	require.NoError(t, err)
+	require.Equal(t, int32(10), minVal)
+	require.Equal(t, int32(20), maxVal)
 }

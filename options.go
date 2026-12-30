@@ -10,7 +10,7 @@ import (
 
 const defaultBatchSize = 256
 
-// KeyRetriever resolves a Parquet encryption key from metadata using the current operation's context; it must be safe for concurrent calls when page inspection runs in parallel on one reader.
+// KeyRetriever is func(ctx context.Context, keyMetadata []byte) ([]byte, error), resolving an encryption key from metadata; it must be safe for concurrent calls during parallel page inspection.
 type KeyRetriever = iwriter.KeyRetriever
 
 // ReaderOption configures a Reader or ColumnReader at construction time.
@@ -180,7 +180,7 @@ func collectValueOpts(opts []ValueOption) []itypes.ValueOption {
 	return res
 }
 
-// WithNP sets the number of goroutines for parallel processing.
+// WithNP sets the number of goroutines for parallel processing; default 4, must be positive.
 func WithNP(np int64) Option {
 	return sharedOpt{
 		reader: func(cfg *readerConfig) { cfg.internalOpts = append(cfg.internalOpts, ireader.WithNP(np)) },
@@ -242,7 +242,7 @@ func WithKeyRetriever(retriever KeyRetriever) Option {
 	}
 }
 
-// WithValueMode sets how logical values are parsed or rendered (interpreted vs raw).
+// WithValueMode sets how logical values are parsed or rendered (default [ValueModeInterpreted]); typed [Writer] ignores it.
 func WithValueMode(m ValueMode) ValueModeOption {
 	return valueModeOpt{writer: iwriter.WithValueMode(m), value: itypes.WithValueMode(m), json: ireader.WithValueMode(m)}
 }
@@ -260,7 +260,7 @@ func WithGeospatialConfig(cfg *GeospatialConfig) GeospatialConvertOption {
 	}
 }
 
-// WithEnforceUTF8 validates UTF-8 on STRING/JSON/ENUM values.
+// WithEnforceUTF8 validates UTF-8 on STRING/JSON/ENUM values (default false), returning [ErrUnrenderable] or [*TextError] on invalid bytes.
 func WithEnforceUTF8(enabled bool) UTF8Option {
 	return utf8Opt{
 		reader: ireader.WithReadUTF8(enabled),
@@ -270,7 +270,7 @@ func WithEnforceUTF8(enabled bool) UTF8Option {
 	}
 }
 
-// WithByteSlices also returns STRING, ENUM and JSON values as []byte in inferred rows, columns, dictionaries and statistics when enabled.
+// WithByteSlices returns STRING, ENUM, and JSON values as []byte (like binary columns) in inferred rows, columns, dictionaries, and statistics (default false).
 func WithByteSlices(enabled bool) ReaderOption {
 	return readerOptFunc(func(cfg *readerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, ireader.WithByteSlices(enabled))
@@ -284,7 +284,7 @@ func WithCRCMode(mode CRCMode) ReaderOption {
 	})
 }
 
-// WithCaseInsensitive enables case-insensitive schema matching.
+// WithCaseInsensitive enables case-insensitive schema matching (default false).
 func WithCaseInsensitive(enabled bool) ReaderOption {
 	return readerOptFunc(func(cfg *readerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, ireader.WithCaseInsensitive(enabled))
@@ -299,7 +299,7 @@ func WithColumnKey(path ColumnPath, key []byte) ReaderOption {
 	})
 }
 
-// WithMaxDecodedBatchBytes limits DELTA byte-array bytes decoded per 1,024 values.
+// WithMaxDecodedBatchBytes limits DELTA_BYTE_ARRAY and DELTA_LENGTH_BYTE_ARRAY bytes decoded per 1,024 values; default 256 MiB, -1 disables.
 func WithMaxDecodedBatchBytes(size int64) ReaderOption {
 	return readerOptFunc(func(cfg *readerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, ireader.WithMaxDecodedBatchBytes(size))
@@ -334,21 +334,21 @@ func WithReadMemoryLimit(size int64) ReaderOption {
 	})
 }
 
-// WithMaxDecompressedSize limits each page's decoded size.
+// WithMaxDecompressedSize limits each page's decoded size; default 256 MiB, -1 disables (unsafe for untrusted files).
 func WithMaxDecompressedSize(size int64) ReaderOption {
 	return readerOptFunc(func(cfg *readerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, ireader.WithMaxDecompressedSize(size))
 	})
 }
 
-// WithMaxPageSize limits the stored size of each data or dictionary page read; pages of other types are skipped without being held in memory.
+// WithMaxPageSize limits the stored size of each data or dictionary page read; default 256 MiB, -1 disables (unsafe for untrusted files). Pages of other types are skipped without being held in memory.
 func WithMaxPageSize(size int64) ReaderOption {
 	return readerOptFunc(func(cfg *readerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, ireader.WithMaxPageSize(size))
 	})
 }
 
-// WithRequireEncryption rejects unencrypted files and unverified plaintext footers at open.
+// WithRequireEncryption rejects unencrypted files and unverified plaintext footers at open (default false).
 func WithRequireEncryption(enabled bool) ReaderOption {
 	return readerOptFunc(func(cfg *readerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, ireader.WithRequireEncryption(enabled))
@@ -363,7 +363,7 @@ func WithAADFileUnique(fileUnique []byte) WriterOption {
 	})
 }
 
-// WithBinaryMinMaxTruncateLength sets the truncation length for binary column statistics.
+// WithBinaryMinMaxTruncateLength sets the target truncation length for unannotated binary and STRING/UTF8 column statistics (default none).
 func WithBinaryMinMaxTruncateLength(length int32) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithBinaryMinMaxTruncateLength(int(length)))
@@ -378,7 +378,7 @@ func WithColumnEncrypted(path ColumnPath, opts ...ColumnEncryptionOption) Writer
 	})
 }
 
-// WithCompressionCodec sets the default compression codec for written pages.
+// WithCompressionCodec sets the default compression codec for written pages (default SNAPPY).
 func WithCompressionCodec(ct format.CompressionCodec) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithCompressionCodec(ct))
@@ -392,14 +392,14 @@ func WithCompressionLevel(codec format.CompressionCodec, level int32) WriterOpti
 	})
 }
 
-// WithCreatedBy sets the nonblank UTF-8 application identifier stored in the file footer.
+// WithCreatedBy sets the nonblank UTF-8 application identifier stored in the file footer (default "github.com/parquet-tools/parquet-go").
 func WithCreatedBy(createdBy string) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithCreatedBy(createdBy))
 	})
 }
 
-// WithDataPageVersion sets the Parquet data page version (1 or 2).
+// WithDataPageVersion sets the Parquet data page version, 1 or 2 (default 1).
 func WithDataPageVersion(v int32) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithDataPageVersion(v))
@@ -429,28 +429,28 @@ func WithFooterKeyMetadata(keyMetadata []byte) WriterOption {
 	})
 }
 
-// WithMaxDictionarySize sets the maximum dictionary page size in bytes before falling back to plain encoding.
+// WithMaxDictionarySize sets the maximum encoded dictionary size in bytes before falling back to PLAIN (default [DefaultMaxDictionarySize], 1 MiB).
 func WithMaxDictionarySize(size int64) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithMaxDictionarySize(size))
 	})
 }
 
-// WithPageSize sets the target uncompressed page size in bytes.
+// WithPageSize sets the target uncompressed page size in bytes, up to math.MaxInt32 (default [DefaultPageSize], 8 KiB).
 func WithPageSize(size int64) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithPageSize(size))
 	})
 }
 
-// WithPlaintextFooter writes encrypted files with a plaintext footer and HMAC signature.
+// WithPlaintextFooter writes encrypted files with a plaintext footer and HMAC signature (default false).
 func WithPlaintextFooter(enabled bool) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithPlaintextFooter(enabled))
 	})
 }
 
-// WithRowGroupSize ends a row group once its encoded, compressed pages reach size bytes, checked after each batch of rows.
+// WithRowGroupSize ends a row group once its encoded, compressed pages reach size bytes, checked after each batch of rows (default [DefaultRowGroupSize], 128 MiB).
 func WithRowGroupSize(size int64) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithRowGroupSize(size))
@@ -471,14 +471,14 @@ func WithSortingColumns(columns ...*format.SortingColumn) WriterOption {
 	})
 }
 
-// WithSupplyAADPrefix omits AADPrefix from the file so readers must supply it explicitly.
+// WithSupplyAADPrefix omits AADPrefix from the file so readers must supply it explicitly (default false).
 func WithSupplyAADPrefix(enabled bool) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithSupplyAADPrefix(enabled))
 	})
 }
 
-// WithWriteCRC enables writing CRC32 checksums in page headers.
+// WithWriteCRC enables writing CRC32 checksums in page headers (default false).
 func WithWriteCRC(enabled bool) WriterOption {
 	return writerOptFunc(func(cfg *writerConfig) {
 		cfg.internalOpts = append(cfg.internalOpts, iwriter.WithWriteCRC(enabled))

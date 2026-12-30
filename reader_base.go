@@ -106,7 +106,7 @@ func (b *baseReader) BloomFilterSize(ctx context.Context, rowGroupIndex, index i
 	return b.pr.BloomFilterSize(ctx, int(rowGroupIndex), index)
 }
 
-// DecodeStatisticsMinMax decodes column statistics min/max values using the reader's byte-slice setting. With WithEnforceUTF8(true), it returns a [TextError] for malformed text bounds, whose Column has only the name in se.
+// DecodeStatisticsMinMax decodes column statistics min/max values using the reader's [WithByteSlices] and [WithEnforceUTF8] settings (unlike the package-level [DecodeStatisticsMinMax]). With [WithEnforceUTF8](true), malformed text bounds return a [*TextError] whose Column has only the name in se.
 func (b *baseReader) DecodeStatisticsMinMax(se *format.SchemaElement, stats *format.Statistics) (minVal, maxVal any, err error) {
 	return b.pr.DecodeStatisticsMinMax(se, stats)
 }
@@ -144,7 +144,7 @@ func (b *baseReader) Close() error {
 	return b.CloseContext(context.Background())
 }
 
-// CloseContext releases internal buffers and closes a file opened by OpenFile or OpenColumnFile, then reports ctx cancellation; later reads, skips, and resets fail and later closes return nil.
+// CloseContext releases internal buffers and closes any local file opened by the reader, then reports ctx cancellation; later reads, skips, and resets fail and later closes return nil.
 func (b *baseReader) CloseContext(ctx context.Context) error {
 	if b.closed {
 		return nil

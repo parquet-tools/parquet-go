@@ -129,8 +129,8 @@ func parseTimeOfDay(s, typeName string, unit time.Duration) (int64, error) {
 	return ticks, nil
 }
 
-// ParseTimeString parses a time string in format \"HH:MM:SS\" or \"HH:MM:SS.sssssssss\"
-// and returns the value in nanoseconds
+// ParseTimeString parses a time string in format "HH:MM:SS" or "HH:MM:SS.sssssssss"
+// and returns the value in nanoseconds.
 func ParseTimeString(s string) (int64, error) {
 	t, err := time.Parse("15:04:05.000000000", s)
 	if err != nil {

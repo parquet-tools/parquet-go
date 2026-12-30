@@ -211,7 +211,7 @@ func validContentRange(value string, wantStart, wantEnd, wantSize int64) bool {
 	return start == wantStart && end == wantEnd && total == wantSize
 }
 
-// CloseContext releases owned resources even when ctx has been canceled.
+// CloseContext is a no-op for the caller-owned swift.Connection and returns ctx.Err() if canceled.
 func (r *Reader) CloseContext(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("context is nil")

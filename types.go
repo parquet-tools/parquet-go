@@ -8,36 +8,34 @@ import (
 	itypes "github.com/parquet-tools/parquet-go/internal/types"
 )
 
-// Variant represents a Parquet VARIANT binary value with its metadata and payload bytes.
+// Variant represents an encoded Parquet VARIANT binary value with Metadata and Value ([]byte) fields.
 type Variant = itypes.Variant
 
-// ValueConfig holds options governing logical value conversion and parsing.
+// ValueConfig holds options governing logical value conversion and parsing: Mode ([ValueMode]), EnforceUTF8 (bool), and Geospatial (*[GeospatialConfig]).
 type ValueConfig = itypes.ValueConfig
 
-// ValueMode controls whether logical values are interpreted or treated as raw physical values.
+// ValueMode is an int32 enum controlling whether logical values are interpreted or treated as raw physical values; provides IsValid and String methods.
 type ValueMode = itypes.ValueMode
-
-// GeospatialConfig controls how GEOMETRY and GEOGRAPHY WKB values are rendered and parsed.
-type GeospatialConfig = itypes.GeospatialConfig
-
-// GeospatialOption configures a GeospatialConfig.
-type GeospatialOption = itypes.GeospatialOption
-
-// GeospatialJSONMode selects the textual/JSON format for GEOMETRY and GEOGRAPHY values.
-type GeospatialJSONMode = itypes.GeospatialJSONMode
-
-// GeospatialReprojector transforms a GeoJSON geometry from its source CRS.
-type GeospatialReprojector = itypes.GeospatialReprojector
-
-// BoundingBoxCalculator computes Parquet geospatial bounding box statistics over WKB geometries.
-type BoundingBoxCalculator = itypes.BoundingBoxCalculator
 
 const (
 	// ValueModeInterpreted parses and renders logical types in their canonical textual forms.
 	ValueModeInterpreted ValueMode = itypes.ValueModeInterpreted
 	// ValueModeRaw parses and renders raw physical values (base64 for byte-backed columns).
 	ValueModeRaw ValueMode = itypes.ValueModeRaw
+)
 
+// GeospatialConfig controls how GEOMETRY and GEOGRAPHY WKB values are rendered and parsed.
+// Fields: GeometryJSONMode (default [GeospatialModeHex]), GeographyJSONMode (default [GeospatialModeGeoJSON]),
+// Reprojector ([GeospatialReprojector]), HybridUseBase64 (bool), GeoJSONAsFeature (default true), and CoordPrecision (int32, default 6, -1 disables rounding).
+type GeospatialConfig = itypes.GeospatialConfig
+
+// GeospatialOption configures a [GeospatialConfig].
+type GeospatialOption = itypes.GeospatialOption
+
+// GeospatialJSONMode is an int32 enum selecting the textual/JSON format for GEOMETRY and GEOGRAPHY values; provides a String method.
+type GeospatialJSONMode = itypes.GeospatialJSONMode
+
+const (
 	// GeospatialModeHex renders geospatial values as WKB hex with CRS metadata.
 	GeospatialModeHex GeospatialJSONMode = itypes.GeospatialModeHex
 	// GeospatialModeBase64 renders geospatial values as base64 WKB with CRS metadata.
@@ -46,25 +44,38 @@ const (
 	GeospatialModeGeoJSON GeospatialJSONMode = itypes.GeospatialModeGeoJSON
 	// GeospatialModeHybrid renders both GeoJSON and raw WKB representations.
 	GeospatialModeHybrid GeospatialJSONMode = itypes.GeospatialModeHybrid
+)
 
-	// WKBPoint identifies a WKB Point geometry.
+// GeospatialReprojector is func(crs string, geojson map[string]any) (map[string]any, bool),
+// transforming a GeoJSON geometry from its source CRS to CRS84 (returning ok=false if unsupported).
+type GeospatialReprojector = itypes.GeospatialReprojector
+
+// BoundingBoxCalculator computes Parquet geospatial bounding box statistics over WKB geometries.
+// Methods: AddPoint(x, y float64), AddWKB(wkb []byte) error, BoundsUnknown() bool, GetBounds() (minX, minY, maxX, maxY float64, ok bool), and Merge(other *BoundingBoxCalculator).
+type BoundingBoxCalculator = itypes.BoundingBoxCalculator
+
+// Base WKB geometry type codes (uint32, 1–7); compare against uint32(code % 1000) for full ISO codes returned by [WKBGeometryType] (such as 1001 for Point Z).
+const (
+	// WKBPoint identifies a WKB Point geometry (1).
 	WKBPoint = itypes.WKBPoint
-	// WKBLineString identifies a WKB LineString geometry.
+	// WKBLineString identifies a WKB LineString geometry (2).
 	WKBLineString = itypes.WKBLineString
-	// WKBPolygon identifies a WKB Polygon geometry.
+	// WKBPolygon identifies a WKB Polygon geometry (3).
 	WKBPolygon = itypes.WKBPolygon
-	// WKBMultiPoint identifies a WKB MultiPoint geometry.
+	// WKBMultiPoint identifies a WKB MultiPoint geometry (4).
 	WKBMultiPoint = itypes.WKBMultiPoint
-	// WKBMultiLineString identifies a WKB MultiLineString geometry.
+	// WKBMultiLineString identifies a WKB MultiLineString geometry (5).
 	WKBMultiLineString = itypes.WKBMultiLineString
-	// WKBMultiPolygon identifies a WKB MultiPolygon geometry.
+	// WKBMultiPolygon identifies a WKB MultiPolygon geometry (6).
 	WKBMultiPolygon = itypes.WKBMultiPolygon
-	// WKBGeometryCollection identifies a WKB GeometryCollection geometry.
+	// WKBGeometryCollection identifies a WKB GeometryCollection geometry (7).
 	WKBGeometryCollection = itypes.WKBGeometryCollection
+)
 
-	// JULIAN_DAY_OF_EPOCH is the Julian day number of the Unix epoch (1970-01-01).
+const (
+	// JULIAN_DAY_OF_EPOCH is the Julian day number of the Unix epoch, 1970-01-01 (2440588).
 	JULIAN_DAY_OF_EPOCH = itypes.JULIAN_DAY_OF_EPOCH
-	// MICROS_PER_DAY is the number of microseconds in a day.
+	// MICROS_PER_DAY is the number of microseconds in a day (86,400,000,000).
 	MICROS_PER_DAY = itypes.MICROS_PER_DAY
 )
 
@@ -73,110 +84,217 @@ var (
 	ErrInvalidSchemaElement = itypes.ErrInvalidSchemaElement
 	// ErrUnrenderable reports a column value that cannot be rendered under the active options.
 	ErrUnrenderable = itypes.ErrUnrenderable
-	// ErrUnsupportedValueMode reports an unknown ValueMode.
+	// ErrUnsupportedValueMode reports an unknown [ValueMode].
 	ErrUnsupportedValueMode = itypes.ErrUnsupportedValueMode
-
-	// DefaultGeospatialConfig returns a GeospatialConfig with default settings.
-	DefaultGeospatialConfig = itypes.DefaultGeospatialConfig
-	// NewGeospatialConfig creates a GeospatialConfig modified by opts.
-	NewGeospatialConfig = itypes.NewGeospatialConfig
-	// NewBoundingBoxCalculator creates a new BoundingBoxCalculator.
-	NewBoundingBoxCalculator = itypes.NewBoundingBoxCalculator
-	// WithGeometryJSONMode sets the JSON mode for GEOMETRY columns.
-	WithGeometryJSONMode = itypes.WithGeometryJSONMode
-	// WithGeographyJSONMode sets the JSON mode for GEOGRAPHY columns.
-	WithGeographyJSONMode = itypes.WithGeographyJSONMode
-	// WithGeospatialCoordinatePrecision rounds GeoJSON coordinates to precision decimal places.
-	WithGeospatialCoordinatePrecision = itypes.WithGeospatialCoordinatePrecision
-	// WithGeospatialGeoJSONAsFeature wraps GeoJSON geometries in a Feature object.
-	WithGeospatialGeoJSONAsFeature = itypes.WithGeospatialGeoJSONAsFeature
-	// WithGeospatialHybridRawBase64 encodes raw WKB as base64 in hybrid mode.
-	WithGeospatialHybridRawBase64 = itypes.WithGeospatialHybridRawBase64
-	// WithGeospatialReprojector registers a custom GeoJSON CRS reprojector.
-	WithGeospatialReprojector = itypes.WithGeospatialReprojector
-
-	// AnyToVariant encodes an arbitrary Go value into a Parquet VARIANT.
-	AnyToVariant = itypes.AnyToVariant
-	// ConvertVariantValue decodes a Parquet VARIANT into Go values.
-	ConvertVariantValue = itypes.ConvertVariantValue
-
-	// ConvertBSONLogicalValue renders a BSON value to canonical Extended JSON.
-	ConvertBSONLogicalValue = itypes.RenderBSON
-	// ConvertFloat16LogicalValue renders a Parquet FLOAT16 value.
-	ConvertFloat16LogicalValue = itypes.RenderFloat16
-	// ConvertGeographyLogicalValue renders a Parquet GEOGRAPHY WKB value.
-	ConvertGeographyLogicalValue = itypes.RenderGeography
-	// ConvertGeometryLogicalValue renders a Parquet GEOMETRY WKB value.
-	ConvertGeometryLogicalValue = itypes.RenderGeometry
-	// ConvertUUIDValue renders a 16-byte Parquet UUID value as a canonical hyphenated string.
-	ConvertUUIDValue = itypes.RenderUUID
-
-	// Float32ToFloat16 encodes a float32 as a 2-byte IEEE 754 binary16 byte slice.
-	Float32ToFloat16 = itypes.Float32ToFloat16
-	// TimeToINT96 encodes a time.Time to a 12-byte INT96 byte slice.
-	TimeToINT96 = itypes.TimeToINT96
-	// JSONMapKeyValue converts a JSON object key string to a Parquet map key value.
-	JSONMapKeyValue = itypes.JSONMapKeyValue
-	// ParseDateString parses an ISO-8601 date string into days since Unix epoch.
-	ParseDateString = itypes.ParseDateString
-	// ParseFloat16String parses a numeric string into a 2-byte FLOAT16 byte slice.
-	ParseFloat16String = itypes.ParseFloat16String
-	// ParseINT96String parses a timestamp or integer string into a 12-byte INT96 byte slice.
-	ParseINT96String = itypes.ParseINT96String
-	// ParseIntervalString parses an interval string into a 12-byte INTERVAL byte slice.
-	ParseIntervalString = itypes.ParseIntervalString
-	// ParseTimeString parses a clock string into time units since midnight.
-	ParseTimeString = itypes.ParseTimeString
-	// TIMESTAMP_MICROSToISO8601 formats microsecond timestamps as ISO-8601 strings.
-	TIMESTAMP_MICROSToISO8601 = itypes.TIMESTAMP_MICROSToISO8601
-	// TIMESTAMP_MICROSToTime converts microsecond timestamps to time.Time.
-	TIMESTAMP_MICROSToTime = itypes.TIMESTAMP_MICROSToTime
-	// TIMESTAMP_MILLISToISO8601 formats millisecond timestamps as ISO-8601 strings.
-	TIMESTAMP_MILLISToISO8601 = itypes.TIMESTAMP_MILLISToISO8601
-	// TIMESTAMP_MILLISToTime converts millisecond timestamps to time.Time.
-	TIMESTAMP_MILLISToTime = itypes.TIMESTAMP_MILLISToTime
-	// TIMESTAMP_NANOSToISO8601 formats nanosecond timestamps as ISO-8601 strings.
-	TIMESTAMP_NANOSToISO8601 = itypes.TIMESTAMP_NANOSToISO8601
-	// TIMESTAMP_NANOSToTime converts nanosecond timestamps to time.Time.
-	TIMESTAMP_NANOSToTime = itypes.TIMESTAMP_NANOSToTime
-	// TIME_MICROSToTimeFormat formats microsecond times as HH:MM:SS.ffffff.
-	TIME_MICROSToTimeFormat = itypes.TIME_MICROSToTimeFormat
-	// TIME_MILLISToTimeFormat formats millisecond times as HH:MM:SS.mmm.
-	TIME_MILLISToTimeFormat = itypes.TIME_MILLISToTimeFormat
-	// TimeToTIMESTAMP_MICROS encodes the instant if adjustedToUTC or the wall clock otherwise, wrapping strconv.ErrRange on overflow.
-	TimeToTIMESTAMP_MICROS = itypes.TimeToTIMESTAMP_MICROS
-	// TimeToTIMESTAMP_MILLIS encodes the instant if adjustedToUTC or the wall clock otherwise, wrapping strconv.ErrRange on overflow.
-	TimeToTIMESTAMP_MILLIS = itypes.TimeToTIMESTAMP_MILLIS
-	// TimeToTIMESTAMP_NANOS encodes the instant if adjustedToUTC or the wall clock otherwise, wrapping strconv.ErrRange on overflow.
-	TimeToTIMESTAMP_NANOS = itypes.TimeToTIMESTAMP_NANOS
-	// TimeToTIME_MICROS converts time.Time to microseconds since midnight.
-	TimeToTIME_MICROS = itypes.TimeToTIME_MICROS
-	// TimeToTIME_MILLIS converts time.Time to milliseconds since midnight.
-	TimeToTIME_MILLIS = itypes.TimeToTIME_MILLIS
 )
 
-// NewValueConfig builds a ValueConfig with default values modified by opts.
+// DefaultGeospatialConfig returns a [GeospatialConfig] with default settings.
+func DefaultGeospatialConfig() *GeospatialConfig {
+	return itypes.DefaultGeospatialConfig()
+}
+
+// NewGeospatialConfig creates a [GeospatialConfig] with default settings modified by opts.
+func NewGeospatialConfig(opts ...GeospatialOption) *GeospatialConfig {
+	return itypes.NewGeospatialConfig(opts...)
+}
+
+// NewBoundingBoxCalculator creates a new [BoundingBoxCalculator].
+func NewBoundingBoxCalculator() *BoundingBoxCalculator {
+	return itypes.NewBoundingBoxCalculator()
+}
+
+// WithGeometryJSONMode sets the JSON mode for GEOMETRY columns (default [GeospatialModeHex]).
+func WithGeometryJSONMode(m GeospatialJSONMode) GeospatialOption {
+	return itypes.WithGeometryJSONMode(m)
+}
+
+// WithGeographyJSONMode sets the JSON mode for GEOGRAPHY columns (default [GeospatialModeGeoJSON]).
+func WithGeographyJSONMode(m GeospatialJSONMode) GeospatialOption {
+	return itypes.WithGeographyJSONMode(m)
+}
+
+// WithGeospatialCoordinatePrecision rounds GeoJSON coordinates to precision decimal places (default 6; -1 disables rounding).
+func WithGeospatialCoordinatePrecision(precision int32) GeospatialOption {
+	return itypes.WithGeospatialCoordinatePrecision(precision)
+}
+
+// WithGeospatialGeoJSONAsFeature toggles wrapping GeoJSON geometries in a Feature object (default true).
+func WithGeospatialGeoJSONAsFeature(asFeature bool) GeospatialOption {
+	return itypes.WithGeospatialGeoJSONAsFeature(asFeature)
+}
+
+// WithGeospatialHybridRawBase64 selects base64 (true) or hex (false, default) for raw WKB in hybrid mode.
+func WithGeospatialHybridRawBase64(useBase64 bool) GeospatialOption {
+	return itypes.WithGeospatialHybridRawBase64(useBase64)
+}
+
+// WithGeospatialReprojector registers a custom GeoJSON CRS reprojector; pass nil to disable.
+func WithGeospatialReprojector(r GeospatialReprojector) GeospatialOption {
+	return itypes.WithGeospatialReprojector(r)
+}
+
+// AnyToVariant encodes Go scalars, slices, maps, structs, and [Variant] values into a Parquet [Variant].
+func AnyToVariant(v any) (Variant, error) {
+	return itypes.AnyToVariant(v)
+}
+
+// ConvertVariantValue decodes a Parquet [Variant] into Go values, returning a base64 fallback alongside [ErrUnrenderable] for invalid data.
+func ConvertVariantValue(v Variant) (any, error) {
+	return itypes.ConvertVariantValue(v)
+}
+
+// ConvertBSONLogicalValue renders a BSON document to canonical MongoDB Extended JSON, returning a base64 fallback alongside [ErrUnrenderable] on error.
+func ConvertBSONLogicalValue(val any) (any, error) {
+	return itypes.RenderBSON(val)
+}
+
+// ConvertFloat16LogicalValue renders a 2-byte Parquet FLOAT16 value as a float32, reporting invalid values with [ErrUnrenderable].
+func ConvertFloat16LogicalValue(val any) (any, error) {
+	return itypes.RenderFloat16(val)
+}
+
+// ConvertGeographyLogicalValue renders a Parquet GEOGRAPHY WKB value according to geo and cfg (nil selects defaults).
+func ConvertGeographyLogicalValue(val any, geo *format.GeographyType, cfg *GeospatialConfig) (any, error) {
+	return itypes.RenderGeography(val, geo, cfg)
+}
+
+// ConvertGeometryLogicalValue renders a Parquet GEOMETRY WKB value according to geom and cfg (nil selects defaults).
+func ConvertGeometryLogicalValue(val any, geom *format.GeometryType, cfg *GeospatialConfig) (any, error) {
+	return itypes.RenderGeometry(val, geom, cfg)
+}
+
+// ConvertUUIDValue renders a 16-byte Parquet UUID value as a canonical hyphenated string, reporting invalid values with [ErrUnrenderable].
+func ConvertUUIDValue(val any) (any, error) {
+	return itypes.RenderUUID(val)
+}
+
+// Float32ToFloat16 encodes f32 as a 2-byte little-endian IEEE 754 binary16 byte slice (round to nearest, ties to even).
+func Float32ToFloat16(f32 float32) []byte {
+	return itypes.Float32ToFloat16(f32)
+}
+
+// TimeToINT96 encodes t to a 12-byte INT96 byte slice; days outside int32 Julian day range wrap.
+func TimeToINT96(t time.Time) []byte {
+	return itypes.TimeToINT96(t)
+}
+
+// JSONMapKeyValue restores the JSON scalar value (such as json.Number, bool, or string) of a map property name for the key column described by se.
+func JSONMapKeyValue(key string, se *format.SchemaElement) (any, error) {
+	return itypes.JSONMapKeyValue(key, se)
+}
+
+// ParseDateString parses an ISO-8601 date string ("2006-01-02") into days since the Unix epoch.
+func ParseDateString(s string) (int32, error) {
+	return itypes.ParseDateString(s)
+}
+
+// ParseFloat16String parses a numeric string into a 2-byte little-endian IEEE 754 binary16 byte slice.
+func ParseFloat16String(s string) ([]byte, error) {
+	return itypes.ParseFloat16String(s)
+}
+
+// ParseINT96String parses an RFC 3339 timestamp string (including negative or wide years) into a 12-byte INT96 byte slice.
+func ParseINT96String(s string) ([]byte, error) {
+	return itypes.ParseINT96String(s)
+}
+
+// ParseIntervalString parses an interval string such as "2 mon 3 day 4.500 sec" into a 12-byte INTERVAL byte slice.
+func ParseIntervalString(s string) ([]byte, error) {
+	return itypes.ParseIntervalString(s)
+}
+
+// ParseTimeString parses a clock string ("HH:MM:SS" or "HH:MM:SS.sssssssss") into nanoseconds since midnight.
+func ParseTimeString(s string) (int64, error) {
+	return itypes.ParseTimeString(s)
+}
+
+// TIMESTAMP_MICROSToISO8601 formats microsecond timestamps as ISO-8601 strings, appending "Z" only when adjustedToUTC is true.
+func TIMESTAMP_MICROSToISO8601(micros int64, adjustedToUTC bool) string {
+	return itypes.TIMESTAMP_MICROSToISO8601(micros, adjustedToUTC)
+}
+
+// TIMESTAMP_MICROSToTime converts microsecond timestamps to time.Time in time.UTC (ignoring adjustedToUTC).
+func TIMESTAMP_MICROSToTime(micros int64, adjustedToUTC bool) time.Time {
+	return itypes.TIMESTAMP_MICROSToTime(micros, adjustedToUTC)
+}
+
+// TIMESTAMP_MILLISToISO8601 formats millisecond timestamps as ISO-8601 strings, appending "Z" only when adjustedToUTC is true.
+func TIMESTAMP_MILLISToISO8601(millis int64, adjustedToUTC bool) string {
+	return itypes.TIMESTAMP_MILLISToISO8601(millis, adjustedToUTC)
+}
+
+// TIMESTAMP_MILLISToTime converts millisecond timestamps to time.Time in time.UTC (ignoring adjustedToUTC).
+func TIMESTAMP_MILLISToTime(millis int64, adjustedToUTC bool) time.Time {
+	return itypes.TIMESTAMP_MILLISToTime(millis, adjustedToUTC)
+}
+
+// TIMESTAMP_NANOSToISO8601 formats nanosecond timestamps as ISO-8601 strings, appending "Z" only when adjustedToUTC is true.
+func TIMESTAMP_NANOSToISO8601(nanos int64, adjustedToUTC bool) string {
+	return itypes.TIMESTAMP_NANOSToISO8601(nanos, adjustedToUTC)
+}
+
+// TIMESTAMP_NANOSToTime converts nanosecond timestamps to time.Time in time.UTC (ignoring adjustedToUTC).
+func TIMESTAMP_NANOSToTime(nanos int64, adjustedToUTC bool) time.Time {
+	return itypes.TIMESTAMP_NANOSToTime(nanos, adjustedToUTC)
+}
+
+// TIME_MICROSToTimeFormat formats microsecond times as HH:MM:SS.ffffff.
+func TIME_MICROSToTimeFormat(micros int64) string {
+	return itypes.TIME_MICROSToTimeFormat(micros)
+}
+
+// TIME_MILLISToTimeFormat formats millisecond times as HH:MM:SS.mmm.
+func TIME_MILLISToTimeFormat(millis int32) string {
+	return itypes.TIME_MILLISToTimeFormat(millis)
+}
+
+// TimeToTIMESTAMP_MICROS encodes t as microseconds since epoch (instant if adjustedToUTC, wall clock otherwise), wrapping strconv.ErrRange on overflow.
+func TimeToTIMESTAMP_MICROS(t time.Time, adjustedToUTC bool) (int64, error) {
+	return itypes.TimeToTIMESTAMP_MICROS(t, adjustedToUTC)
+}
+
+// TimeToTIMESTAMP_MILLIS encodes t as milliseconds since epoch (instant if adjustedToUTC, wall clock otherwise), wrapping strconv.ErrRange on overflow.
+func TimeToTIMESTAMP_MILLIS(t time.Time, adjustedToUTC bool) (int64, error) {
+	return itypes.TimeToTIMESTAMP_MILLIS(t, adjustedToUTC)
+}
+
+// TimeToTIMESTAMP_NANOS encodes t as nanoseconds since epoch (instant if adjustedToUTC, wall clock otherwise), wrapping strconv.ErrRange on overflow.
+func TimeToTIMESTAMP_NANOS(t time.Time, adjustedToUTC bool) (int64, error) {
+	return itypes.TimeToTIMESTAMP_NANOS(t, adjustedToUTC)
+}
+
+// TimeToTIME_MICROS converts t to microseconds since midnight, converting to UTC first when adjustedToUTC is true.
+func TimeToTIME_MICROS(t time.Time, adjustedToUTC bool) int64 {
+	return itypes.TimeToTIME_MICROS(t, adjustedToUTC)
+}
+
+// TimeToTIME_MILLIS converts t to milliseconds since midnight, converting to UTC first when adjustedToUTC is true.
+func TimeToTIME_MILLIS(t time.Time, adjustedToUTC bool) int64 {
+	return itypes.TimeToTIME_MILLIS(t, adjustedToUTC)
+}
+
+// NewValueConfig builds a [ValueConfig] with default values modified by opts.
 func NewValueConfig(opts ...ValueOption) *ValueConfig {
 	return itypes.NewValueConfig(collectValueOpts(opts)...)
 }
 
-// ConvertValue renders a Parquet column value according to its SchemaElement and options.
+// ConvertValue renders a Parquet column value according to se and opts, returning a substitute alongside [ErrUnrenderable] on unrenderable data.
 func ConvertValue(val any, se *format.SchemaElement, opts ...ValueOption) (any, error) {
 	return itypes.ConvertValue(val, se, collectValueOpts(opts)...)
 }
 
-// StrToParquetTypeWithLogical scans a string to a Parquet physical value honoring its logical type.
+// StrToParquetTypeWithLogical scans a string to a Parquet physical value honoring its logical type and opts.
 func StrToParquetTypeWithLogical(s string, pT *format.Type, cT *format.ConvertedType, lT *format.LogicalType, length, scale int32, opts ...ValueOption) (any, error) {
 	v, err := itypes.StrToParquetTypeWithLogical(s, pT, cT, lT, int(length), int(scale), collectValueOpts(opts)...)
 	return physicalValue(v, pT, cT, lT), err
 }
 
-// DecodeINT96 decodes a 12-byte INT96 timestamp from either a string or []byte.
+// DecodeINT96 decodes a 12-byte INT96 timestamp from either a string or []byte to UTC.
 func DecodeINT96[T ~string | ~[]byte](int96 T) (time.Time, error) {
 	return itypes.DecodeINT96(int96)
 }
 
-// INT96ToTime decodes a 12-byte INT96 timestamp to UTC.
+// INT96ToTime is an alias of [DecodeINT96], decoding a 12-byte INT96 timestamp to UTC.
 func INT96ToTime[T ~string | ~[]byte](int96 T) (time.Time, error) { return DecodeINT96(int96) }
 
 // StrToParquetType parses a string into a physical Parquet value.

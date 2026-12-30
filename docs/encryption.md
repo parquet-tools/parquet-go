@@ -149,7 +149,7 @@ An empty prefix is treated as not supplied.
 - Encrypted columns under plaintext-footer mode have `Statistics`, `SizeStatistics`, and `GeospatialStatistics` stripped from the plaintext `ColumnMetaData` and stored only in authenticated `EncryptedColumnMetadata`.
 - Under an encrypted footer, a column-key column's `ColumnMetaData` is stored only in `EncryptedColumnMetadata`, as in Arrow and parquet-java. A reader with only the footer key still opens the file and reads the other columns:
   - the column's `MetaData` is nil in the reader's `Footer()`, and in the writer's after closing;
-  - reading or inspecting the column fails with `ErrColumnKeyRequired`, or with the error a failing `KeyRetriever` returned while opening.
+  - reading or inspecting the column fails with `ErrMissingKey` (also aliased as `ErrColumnKeyRequired`), or with the error a failing `KeyRetriever` returned while opening.
 - Plaintext-footer encrypted columns still expose page counts, encodings, value counts, offsets, compressed sizes, key metadata, and column names through the plaintext footer. Use encrypted footer mode when those metadata are sensitive.
 - Each file should use a unique `(AADPrefix, AADFileUnique)` pair. Reusing the same pair with the same key weakens module-swap protection.
 - When a plaintext-footer file is read without the footer key, the footer is not authenticated: `parquet.WithAADPrefix` is compared with the stored prefix as a consistency check only, and the file's identity is proven only when an encrypted column is decrypted.

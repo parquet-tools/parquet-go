@@ -1,3 +1,4 @@
+// Package gocloud provides GoCloud CDK blob Reader and Writer adapters.
 package gocloud
 
 import (
@@ -110,7 +111,7 @@ func (r *Reader) Close() error {
 	return nil
 }
 
-// CloseContext releases owned resources even when ctx has been canceled.
+// CloseContext is a no-op for the caller-owned blob.Bucket and returns ctx.Err() if canceled.
 func (r *Reader) CloseContext(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("context is nil")

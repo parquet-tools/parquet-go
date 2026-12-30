@@ -17,15 +17,15 @@ import (
 )
 
 const (
-	// DefaultPageSize is the default target page size in bytes.
+	// DefaultPageSize is the default target page size in bytes (8 KiB).
 	DefaultPageSize = iwriter.DefaultPageSize
-	// DefaultRowGroupSize is the default target row group size in bytes.
+	// DefaultRowGroupSize is the default target row group size in bytes (128 MiB).
 	DefaultRowGroupSize = iwriter.DefaultRowGroupSize
-	// DefaultMaxDictionarySize is the default encoded dictionary value-byte limit.
+	// DefaultMaxDictionarySize is the default encoded dictionary value-byte limit (1 MiB).
 	DefaultMaxDictionarySize = iwriter.DefaultMaxDictionarySize
 )
 
-// EncryptionAlgorithm selects the Parquet modular encryption algorithm.
+// EncryptionAlgorithm is an int32 enum selecting the Parquet modular encryption algorithm.
 type EncryptionAlgorithm = iwriter.EncryptionAlgorithm
 
 const (
@@ -35,23 +35,32 @@ const (
 	EncryptionAESGCMCTRV1 EncryptionAlgorithm = iwriter.EncryptionAESGCMCTRV1
 )
 
-// EncryptionColumnKey configures a column encryption key and optional key metadata.
+// EncryptionColumnKey configures a column's encryption key and optional key metadata.
+// Fields: Path ([ColumnPath]), Key ([]byte; 16, 24, or 32 bytes), and KeyMetadata ([]byte); leaving Key and KeyMetadata empty uses the footer key.
 type EncryptionColumnKey = iwriter.EncryptionColumnKey
 
 // EncryptionConfig configures Parquet modular encryption for writer output.
+// Fields: Algorithm ([EncryptionAlgorithm]), FooterKey ([]byte), FooterKeyMetadata ([]byte), ColumnKeys ([]EncryptionColumnKey),
+// AADPrefix ([]byte), AADFileUnique ([]byte), SupplyAADPrefix (bool), PlaintextFooter (bool), and KeyRetriever ([KeyRetriever]).
 type EncryptionConfig = iwriter.EncryptionConfig
 
-// ColumnEncryptionOption configures encryption for a single column.
+// ColumnEncryptionOption configures encryption for a single column in [WithColumnEncrypted].
 type ColumnEncryptionOption = iwriter.ColumnEncryptionOption
 
-var (
-	// ColumnFooterKey encrypts a column with the footer key.
-	ColumnFooterKey = iwriter.ColumnFooterKey
-	// ColumnKey encrypts a column with an explicit key and optional metadata.
-	ColumnKey = iwriter.ColumnKey
-	// ColumnKeyByMetadata resolves a column encryption key through KeyRetriever.
-	ColumnKeyByMetadata = iwriter.ColumnKeyByMetadata
-)
+// ColumnFooterKey selects footer-key encryption for the column, matching [WithColumnEncrypted] with no options.
+func ColumnFooterKey() ColumnEncryptionOption {
+	return iwriter.ColumnFooterKey()
+}
+
+// ColumnKey encrypts a column with an explicit non-empty AES key and optional key metadata stored for readers.
+func ColumnKey(key []byte, keyMetadata ...[]byte) ColumnEncryptionOption {
+	return iwriter.ColumnKey(key, keyMetadata...)
+}
+
+// ColumnKeyByMetadata resolves a column encryption key from non-empty keyMetadata through the writer's [KeyRetriever].
+func ColumnKeyByMetadata(keyMetadata []byte) ColumnEncryptionOption {
+	return iwriter.ColumnKeyByMetadata(keyMetadata)
+}
 
 var (
 	_ io.Closer = (*Writer[any])(nil)
@@ -66,6 +75,8 @@ type baseWriter struct {
 }
 
 // WriterFooter is a snapshot of writer metadata excluding created_by.
+// Fields: Version (int32), Schema ([]*format.SchemaElement), NumRows (int64), RowGroups ([]*format.RowGroup),
+// KeyValueMetadata ([]*format.KeyValue), ColumnOrders ([]*format.ColumnOrder), EncryptionAlgorithm (*format.EncryptionAlgorithm), and FooterSigningKeyMetadata ([]byte).
 type WriterFooter = iwriter.WriterFooter
 
 // Footer returns a deep copy of the current file metadata.
@@ -73,7 +84,7 @@ func (b *baseWriter) Footer() *WriterFooter {
 	return common.CloneMetadata(b.pw.Footer)
 }
 
-// Schema returns an independent copy of the schema, or nil before a schema is set.
+// Schema returns an independent copy of the schema, or nil on a Writer[any] before a schema is set.
 func (b *baseWriter) Schema() *SchemaHandler {
 	return schema.Snapshot(b.pw.SchemaHandler)
 }
@@ -200,7 +211,8 @@ func CreateFile[T any](ctx context.Context, path string, opts ...WriterOption) (
 	return w, nil
 }
 
-// Write accepts one row before any automatic flush.
+// Write buffers one row and triggers an automatic flush when size thresholds are reached.
+// A [*RowError] always means the row was rejected; other errors can come before acceptance (nil or canceled ctx, closed or failed writer, missing schema) or after it (an auto-flush failure).
 func (w *Writer[T]) Write(ctx context.Context, row T) error {
 	return w.pw.Write(ctx, any(row))
 }
