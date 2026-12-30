@@ -1,3 +1,4 @@
+// Package http provides a read-only HTTP/HTTPS range Reader adapter.
 package http
 
 import (

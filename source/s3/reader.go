@@ -203,7 +203,7 @@ func (r *Reader) Close() error {
 	return nil
 }
 
-// CloseContext releases owned resources even when ctx has been canceled.
+// CloseContext is a no-op for the underlying client and returns ctx.Err() if canceled.
 func (r *Reader) CloseContext(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("context is nil")

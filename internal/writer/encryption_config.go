@@ -62,7 +62,7 @@ type EncryptionConfig struct {
 	// for deterministic files, such as in content-addressed storage.
 	AADFileUnique []byte
 	// SupplyAADPrefix omits AADPrefix from the file so readers must supply it
-	// via reader.WithAADPrefix. Requires a non-empty AADPrefix.
+	// via parquet.WithAADPrefix. Requires a non-empty AADPrefix.
 	SupplyAADPrefix bool
 	// PlaintextFooter writes a PAR1 file with a plaintext footer and an
 	// AES-GCM signature instead of an encrypted PARE footer.
@@ -150,7 +150,7 @@ func WithAADFileUnique(fileUnique []byte) WriterOption {
 }
 
 // WithSupplyAADPrefix controls whether the AAD prefix is stored in file
-// metadata. When true, readers must supply the prefix with reader.WithAADPrefix.
+// metadata. When true, readers must supply the prefix with parquet.WithAADPrefix.
 func WithSupplyAADPrefix(enabled bool) WriterOption {
 	return writerOptionFunc(func(pw *ParquetWriter) {
 		config := pw.ensureEncryptionConfig()

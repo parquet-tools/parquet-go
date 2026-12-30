@@ -91,3 +91,59 @@ func TestFixedWidthAPI(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "1.23", decimalText)
 }
+
+func TestGeospatialAndTimeHelpers(t *testing.T) {
+	reproj := func(_ string, gj map[string]any) (map[string]any, bool) { return gj, true }
+	cfg := parquet.NewGeospatialConfig(
+		parquet.WithGeographyJSONMode(parquet.GeospatialModeHybrid),
+		parquet.WithGeospatialCoordinatePrecision(4),
+		parquet.WithGeospatialHybridRawBase64(true),
+		parquet.WithGeospatialReprojector(reproj),
+	)
+	require.Equal(t, parquet.GeospatialModeHybrid, cfg.GeographyJSONMode)
+	require.Equal(t, int32(4), cfg.CoordPrecision)
+	require.True(t, cfg.HybridUseBase64)
+	require.NotNil(t, cfg.Reprojector)
+
+	bb := parquet.NewBoundingBoxCalculator()
+	bb.AddPoint(1, 2)
+	bb.AddPoint(3, 4)
+	minX, minY, maxX, maxY, ok := bb.GetBounds()
+	require.True(t, ok)
+	require.Equal(t, []float64{1, 2, 3, 4}, []float64{minX, minY, maxX, maxY})
+
+	keyVal, err := parquet.JSONMapKeyValue("42", &format.SchemaElement{Type: format.TypePtr(format.Type_INT32)})
+	require.NoError(t, err)
+	require.Equal(t, json.Number("42"), keyVal)
+
+	days, err := parquet.ParseDateString("1970-01-02")
+	require.NoError(t, err)
+	require.Equal(t, int32(1), days)
+
+	ns, err := parquet.ParseTimeString("01:02:03.000000004")
+	require.NoError(t, err)
+	require.Equal(t, int64((time.Hour+2*time.Minute+3*time.Second+4*time.Nanosecond)/time.Nanosecond), ns)
+
+	loc := time.FixedZone("UTC+2", 2*3600)
+	ts := time.Date(2024, 1, 2, 3, 4, 5, 123456789, loc)
+
+	ms, err := parquet.TimeToTIMESTAMP_MILLIS(ts, true)
+	require.NoError(t, err)
+	require.Equal(t, "2024-01-02T01:04:05.123Z", parquet.TIMESTAMP_MILLISToISO8601(ms, true))
+	require.Equal(t, ts.UTC().Truncate(time.Millisecond), parquet.TIMESTAMP_MILLISToTime(ms, true))
+
+	us, err := parquet.TimeToTIMESTAMP_MICROS(ts, true)
+	require.NoError(t, err)
+	require.Equal(t, "2024-01-02T01:04:05.123456Z", parquet.TIMESTAMP_MICROSToISO8601(us, true))
+	require.Equal(t, ts.UTC().Truncate(time.Microsecond), parquet.TIMESTAMP_MICROSToTime(us, true))
+
+	tns, err := parquet.TimeToTIMESTAMP_NANOS(ts, true)
+	require.NoError(t, err)
+	require.Equal(t, "2024-01-02T01:04:05.123456789Z", parquet.TIMESTAMP_NANOSToISO8601(tns, true))
+	require.Equal(t, ts.UTC(), parquet.TIMESTAMP_NANOSToTime(tns, true))
+
+	tMs := parquet.TimeToTIME_MILLIS(ts, true)
+	require.Equal(t, "01:04:05.123", parquet.TIME_MILLISToTimeFormat(int32(tMs)))
+	tUs := parquet.TimeToTIME_MICROS(ts, true)
+	require.Equal(t, "01:04:05.123456", parquet.TIME_MICROSToTimeFormat(tUs))
+}

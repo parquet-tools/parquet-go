@@ -1165,3 +1165,13 @@ func TestTypeMappingCrossLibraryFixtures(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatJSONMapKey(t *testing.T) {
+	got, err := parquet.FormatJSONMapKey(int32(42))
+	require.NoError(t, err)
+	require.Equal(t, "42", got)
+
+	got, err = parquet.FormatJSONMapKey("hello")
+	require.NoError(t, err)
+	require.Equal(t, "hello", got)
+}

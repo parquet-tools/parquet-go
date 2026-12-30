@@ -13,7 +13,7 @@ import (
 
 var _ io.Closer = (*Reader[any])(nil)
 
-// CRCMode controls page CRC validation when reading Parquet files.
+// CRCMode is an int32 enum controlling page CRC validation when reading Parquet files.
 type CRCMode = ireader.CRCMode
 
 const (
@@ -25,15 +25,10 @@ const (
 	CRCStrict CRCMode = ireader.CRCStrict
 )
 
-var (
-	// ErrColumnKeyRequired reports a missing decryption key for an encrypted column.
-	ErrColumnKeyRequired = ireader.ErrColumnKeyRequired
-	// ErrResetRequired reports a read or skip blocked until Reset or SetSchemaFromJSON.
-	ErrResetRequired = ireader.ErrResetRequired
-
-	// FormatJSONMapKey formats a Parquet map key as a JSON object key string.
-	FormatJSONMapKey = ireader.FormatJSONMapKey
-)
+// FormatJSONMapKey formats a converted Parquet map key as a JSON object property name.
+func FormatJSONMapKey(key any) (string, error) {
+	return ireader.FormatJSONMapKey(key)
+}
 
 // Reader reads typed Parquet rows of type T. T may be a struct, pointer to struct, or any.
 type Reader[T any] struct {

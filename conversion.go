@@ -18,7 +18,8 @@ func ParquetTypeToGoReflectType(pt *format.Type, rt *format.FieldRepetitionType)
 	return t, nil
 }
 
-// FormatInterval formats a 12-byte Parquet INTERVAL.
+// FormatInterval formats a 12-byte Parquet INTERVAL as "<months> mon <days> day <seconds> sec".
+// Returns an error wrapping [ErrUnrenderable] if len(interval) != 12.
 func FormatInterval[T ~string | ~[]byte](interval T) (string, error) {
 	if len(interval) != 12 {
 		return "", fmt.Errorf("%w: INTERVAL requires 12 bytes, got %d", ErrUnrenderable, len(interval))
@@ -26,10 +27,11 @@ func FormatInterval[T ~string | ~[]byte](interval T) (string, error) {
 	return itypes.FormatInterval(interval), nil
 }
 
-// IntervalToString formats a 12-byte Parquet INTERVAL byte slice.
+// IntervalToString is the []byte form of [FormatInterval].
 func IntervalToString(interval []byte) (string, error) { return FormatInterval(interval) }
 
-// WKBGeometryType extracts the geometry code from a WKB header.
+// WKBGeometryType extracts the full ISO geometry type code (for example 1 for Point, 1001 for Point Z, 3001 for Point ZM) from a WKB header;
+// compare uint32(code % 1000) against [WKBPoint]..[WKBGeometryCollection] for the base geometry type.
 func WKBGeometryType(b []byte) (int32, error) {
 	kind, ok := itypes.WKBGeometryType(b)
 	if !ok {
@@ -113,7 +115,7 @@ func FormatDecimalBytes[T ~string | ~[]byte](raw T, precision, scale int32) (str
 	return itypes.FormatDecimalBytes(raw, int(precision), int(scale)), nil
 }
 
-// DECIMAL_BYTE_ARRAY_ToString formats a binary decimal.
+// DECIMAL_BYTE_ARRAY_ToString is the []byte form of [FormatDecimalBytes].
 func DECIMAL_BYTE_ARRAY_ToString(raw []byte, precision, scale int32) (string, error) {
 	return FormatDecimalBytes(raw, precision, scale)
 }
@@ -126,7 +128,8 @@ func DECIMAL_INT_ToString(dec int64, precision, scale int32) (string, error) {
 	return itypes.DECIMAL_INT_ToString(dec, int(precision), int(scale)), nil
 }
 
-// StrIntToBinary encodes a base-ten integer, using the minimum width when length is zero.
+// StrIntToBinary encodes a base-ten integer using byte order "BigEndian" or "LittleEndian",
+// picking the minimum width when length is zero.
 func StrIntToBinary(num, order string, length int32, signed bool) ([]byte, error) {
 	if order != "BigEndian" && order != "LittleEndian" {
 		return nil, fmt.Errorf("unknown byte order %q", order)

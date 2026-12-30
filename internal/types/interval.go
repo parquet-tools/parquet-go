@@ -28,7 +28,7 @@ func FormatInterval[T ~string | ~[]byte](interval T) string {
 	// Convert milliseconds to seconds with decimals
 	seconds := float64(milliseconds) / 1000.0
 
-	// Format as \"XX mon XX day XX.xxx sec\"
+	// Format as "XX mon XX day XX.xxx sec"
 	var parts []string
 	if months > 0 {
 		parts = append(parts, fmt.Sprintf("%d mon", months))
@@ -43,7 +43,7 @@ func FormatInterval[T ~string | ~[]byte](interval T) string {
 	return strings.Join(parts, " ")
 }
 
-// ParseIntervalString parses an interval string like \"2 mon 3 day 4.500 sec\" and returns 12-byte binary
+// ParseIntervalString parses an interval string like "2 mon 3 day 4.500 sec" and returns 12-byte binary.
 func ParseIntervalString(s string) ([]byte, error) {
 	var months, days, millis uint32
 
